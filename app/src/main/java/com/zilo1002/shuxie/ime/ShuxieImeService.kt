@@ -26,14 +26,16 @@ import android.view.inputmethod.InputConnection
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
-import android.widget.GridLayout
+import android.widget.PopupWindow
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.zilo1002.shuxie.MainActivity
+import com.zilo1002.shuxie.data.KeyboardChoice
 import com.zilo1002.shuxie.data.KeyboardMode
+import com.zilo1002.shuxie.data.KeyboardSelect
 import com.zilo1002.shuxie.data.Lang
 import com.zilo1002.shuxie.data.LangSwitch
 import com.zilo1002.shuxie.data.Settings
@@ -45,6 +47,8 @@ import com.zilo1002.shuxie.engine.Kana
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.engine.PinyinEngine
 import com.zilo1002.shuxie.engine.S2T
+import com.zilo1002.shuxie.engine.SeparatorInput
+import com.zilo1002.shuxie.engine.T9Filter
 import com.zilo1002.shuxie.engine.T9Input
 import com.zilo1002.shuxie.engine.WordSuggester
 import kotlin.concurrent.thread
@@ -86,8 +90,20 @@ class ShuxieImeService : InputMethodService() {
     private var currentPackage: String? = null
     private var panel: Panel = Panel.NONE
 
+    // 九键音节筛选锁定与分词隔断（组字状态的一部分，清空组字时一并清）
+    private var lockedSyllables: List<String> = emptyList()
+    private var nineSeparators: Set<Int> = emptySet()
+
+    // 组字时需要局部刷新的键（左列音节筛选、1/分词键、全键分词键），
+    // 避免每按一键重建整个键盘（卡顿来源）
+    private var nineLeftColumn: LinearLayout? = null
+    private var nineOneKey: TextView? = null
+    private var fullShiftKey: TextView? = null
+    private var bubblePopup: PopupWindow? = null
+
     private enum class Panel {
-        NONE, TOOLBOX, PHRASES, EMOJI, SYMBOLS, CANDIDATES, ADJUST, TOOLBAR_CUSTOM, MORE, LANG
+        NONE, TOOLBOX, PHRASES, EMOJI, SYMBOLS, CANDIDATES, ADJUST,
+        TOOLBAR_CUSTOM, MORE, LANG, KEYBOARDS
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -261,9 +277,10 @@ class ShuxieImeService : InputMethodService() {
     // ---------------- 工具栏 ----------------
 
     private fun toolbarLabel(id: String): String = when (id) {
-        "toolbox" -> "⌄"
+        "toolbox" -> "☰"
         "phrases" -> "常用语"
         "emoji" -> "😀"
+        "keyboard" -> "⌨"
         "lang" -> LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang)
         "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键" else "全键"
         "clipboard" -> "剪贴"
@@ -276,6 +293,7 @@ class ShuxieImeService : InputMethodService() {
         "toolbox" -> "工具箱"
         "phrases" -> "常用语"
         "emoji" -> "表情"
+        "keyboard" -> "键盘选择"
         "lang" -> "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘"
         "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键键盘，点按切全键，长按选择语言和键盘" else "全键键盘，点按切九键，长按选择语言和键盘"
         "clipboard" -> "剪贴板"
@@ -313,7 +331,7 @@ class ShuxieImeService : InputMethodService() {
         row.setBackgroundColor(skin().bg)
         val items = settings.toolbarItems.ifEmpty { Settings.DEFAULT_TOOLBAR }
         for (id in items) {
-            val prominent = id == "lang" || id == "mode"
+            val prominent = id == "lang" || id == "mode" || id == "keyboard"
             val btn = TextView(this).apply {
                 text = toolbarLabel(id)
                 textSize = (if (prominent) 15.5f else 15f) * settings.fontScale
@@ -339,6 +357,7 @@ class ShuxieImeService : InputMethodService() {
                 "phrases" -> 1.3f
                 "mode" -> 1.25f
                 "lang" -> 1.25f
+                "keyboard" -> 1.0f
                 "emoji", "toolbox" -> 0.8f
                 else -> 1f
             }
@@ -354,6 +373,7 @@ class ShuxieImeService : InputMethodService() {
             "toolbox" -> togglePanel(Panel.TOOLBOX)
             "phrases", "clipboard" -> togglePanel(Panel.PHRASES)
             "emoji" -> togglePanel(Panel.EMOJI)
+            "keyboard" -> togglePanel(Panel.KEYBOARDS)
             "symbols" -> togglePanel(Panel.SYMBOLS)
             "lang" -> toggleLang()
             "mode" -> setKeyboardMode(
@@ -457,11 +477,14 @@ class ShuxieImeService : InputMethodService() {
             val tv = TextView(this).apply {
                 text = cand.word
                 textSize = (if (index == 0) 19f else 17f) * settings.fontScale
-                setTextColor(if (index == 0) skin().accent else skin().candidateText)
+                // 首选整词/整句高亮成胶囊，一眼能看到空格会选什么
+                setTextColor(if (index == 0) Color.WHITE else skin().candidateText)
                 if (index == 0) setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(12f), 0, dp(12f), 0)
-                background = pressedBackground(skin().bg, dp(10f).toFloat())
+                setPadding(dp(14f), 0, dp(14f), 0)
+                background = pressedBackground(
+                    if (index == 0) skin().accent else skin().bg, dp(12f).toFloat()
+                )
                 isClickable = true
                 contentDescription = "候选 ${cand.word}"
                 setOnClickListener { pickCandidate(cand) }
@@ -469,7 +492,7 @@ class ShuxieImeService : InputMethodService() {
             }
             inner.addView(tv, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
-            ))
+            ).apply { setMargins(dp(2f), dp(5f), dp(2f), dp(5f)) })
         }
         scroll.addView(inner)
         row.addView(scroll, LinearLayout.LayoutParams(
@@ -524,6 +547,9 @@ class ShuxieImeService : InputMethodService() {
                     )
                     if (rest.isEmpty()) py else "$py $rest"
                 }
+            } else if (composing.contains('\'')) {
+                // 分词隔断原样显示：xi'an
+                composing
             } else engine?.segment(composing)?.let {
                 (it.syllables + listOf(it.partial).filter { p -> p.isNotEmpty() })
                     .joinToString("'")
@@ -551,7 +577,10 @@ class ShuxieImeService : InputMethodService() {
             Lang.ZH -> {
                 val eng = engine ?: return emptyList()
                 if (composing.isEmpty()) emptyList()
-                else if (settings.keyboardMode == KeyboardMode.NINE) eng.t9Candidates(composing)
+                else if (settings.keyboardMode == KeyboardMode.NINE) eng.t9Candidates(
+                    composing, lockedSyllables = lockedSyllables,
+                    separators = nineSeparators
+                )
                 else eng.candidates(composing, settings.fuzzy)
             }
             Lang.EN -> enWords?.suggest(composing)?.map {
@@ -587,12 +616,26 @@ class ShuxieImeService : InputMethodService() {
             ic()?.setComposingText(text, 1)
         }
         rebuildCandidates()
+        refreshComposingKeys()
         if (panel == Panel.CANDIDATES) rebuildKeyboard()
+    }
+
+    /**
+     * 组字状态变化时局部刷新随组字变的键：九键左列（标点↔音节筛选）、
+     * 九键 1 键（@/.↔分词）、全键左下键（shift↔分词）。不重建整个键盘。
+     */
+    private fun refreshComposingKeys() {
+        if (panel != Panel.NONE) return
+        nineLeftColumn?.let { rebuildNineLeftColumn(it) }
+        nineOneKey?.let { updateNineOneKey(it) }
+        fullShiftKey?.let { updateFullShiftKey(it) }
     }
 
     private fun clearComposing(commit: Boolean) {
         if (commit) commitComposingRaw()
         composing = ""
+        lockedSyllables = emptyList()
+        nineSeparators = emptySet()
         hangulState = Hangul.State()
         candidates = emptyList()
     }
@@ -604,10 +647,12 @@ class ShuxieImeService : InputMethodService() {
             Lang.KO -> hangulState.display()
             Lang.ZH -> ComposingCommit.chinese(
                 composing, candidates, settings.keyboardMode == KeyboardMode.NINE
-            )
+            ).replace("'", "")
             else -> composing
         }
         composing = ""
+        lockedSyllables = emptyList()
+        nineSeparators = emptySet()
         hangulState = Hangul.State()
         candidates = emptyList()
         if (text.isNotEmpty()) {
@@ -616,6 +661,7 @@ class ShuxieImeService : InputMethodService() {
             ic()?.finishComposingText()
         }
         rebuildCandidates()
+        refreshComposingKeys()
     }
 
     private fun maybeTraditional(text: String): String =
@@ -637,7 +683,11 @@ class ShuxieImeService : InputMethodService() {
         if (!settings.incognito && !sensitiveField && settings.lang == Lang.ZH) {
             store.learn(cand.word, pinyinForLearn)
         }
-        composing = remaining
+        composing = remaining.removePrefix("'")
+        // 选词后锁定/隔断随消耗部分一起清掉，剩余部分隔断位置前移
+        lockedSyllables = emptyList()
+        nineSeparators = nineSeparators.map { it - consumed }
+            .filter { it > 0 }.toSet()
         if (settings.lang == Lang.EN || settings.lang == Lang.DE) {
             commitText(" ")
             composing = ""
@@ -696,6 +746,8 @@ class ShuxieImeService : InputMethodService() {
             }
             composing.isNotEmpty() -> {
                 composing = composing.dropLast(1)
+                lockedSyllables = T9Filter.pruneLocks(composing, lockedSyllables)
+                nineSeparators = SeparatorInput.pruneNine(nineSeparators, composing.length)
                 updateComposing()
             }
             else -> ic()?.deleteSurroundingText(1, 0)
@@ -808,16 +860,18 @@ val longPress: List<String> = emptyList(),
 val sub: String = "",
 val desc: String = "",
 val longAction: (() -> Unit)? = null,
+// 按下气泡放大显示的文字（全键字母大写、九键字母串）；空表示不弹气泡
+val bubble: String = "",
 val action: () -> Unit
 )
 
 private fun keyHeight(rows: Int = 1): Int =
-(dp(52f) * settings.keyHeightScale).toInt() * rows + dp(6f) * (rows - 1)
+dp(KeyboardGeometry.keyHeightDp(rows, settings.keyHeightScale))
 
 private fun keyView(key: Key, rows: Int = 1): TextView {
 val s = skin()
 val bg = pressedBackground(
-if (key.func) s.funcKeyBg else s.keyBg, dp(8f).toFloat()
+if (key.func) s.funcKeyBg else s.keyBg, dp(KeyboardGeometry.KEY_CORNER_DP).toFloat()
 )
 return TextView(this).apply {
 if (key.sub.isNotEmpty()) {
@@ -843,7 +897,7 @@ background = bg
 isClickable = true
 contentDescription = key.desc.ifEmpty { key.label }
 val lp = LinearLayout.LayoutParams(0, keyHeight(rows), key.weight)
-lp.setMargins(dp(2f), dp(2.5f), dp(2f), dp(2.5f))
+lp.setMargins(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f))
 layoutParams = lp
 setOnClickListener { key.action() }
 when {
@@ -858,22 +912,19 @@ setOnLongClickListener {
 startDeleteRepeat()
 true
 }
-setOnTouchListener { _, event ->
-if (event.action == MotionEvent.ACTION_UP ||
-event.action == MotionEvent.ACTION_CANCEL
-) stopDeleteRepeat()
-false
 }
-}
-if (key.desc == "空格" || key.label.startsWith("空格") || key.label == "␣") {
+val isSpace = key.desc == "空格" || key.label.startsWith("空格") || key.label == "␣"
 var startX = 0f
 var moved = 0
-setOnTouchListener { _, event ->
+setOnTouchListener { view, event ->
 when (event.action) {
 MotionEvent.ACTION_DOWN -> {
-startX = event.x; moved = 0; false
+startX = event.x; moved = 0
+if (key.bubble.isNotEmpty()) showKeyBubble(view, key.bubble)
+false
 }
 MotionEvent.ACTION_MOVE -> {
+if (isSpace) {
 val dx = event.x - startX
 val steps = (dx / dp(18f)).toInt()
 if (steps != moved) {
@@ -882,13 +933,55 @@ repeat(abs(steps - moved)) { moveCursor(dir) }
 moved = steps
 }
 abs(dx) > dp(24f)
+} else false
 }
-MotionEvent.ACTION_UP -> moved != 0
+MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+dismissKeyBubble()
+stopDeleteRepeat()
+isSpace && moved != 0 && event.action == MotionEvent.ACTION_UP
+}
 else -> false
 }
 }
 }
 }
+
+/** 按键按下气泡：在键上方放大显示字母，跟随皮肤配色；松手即消失。 */
+private fun showKeyBubble(anchor: View, text: String) {
+dismissKeyBubble()
+val s = skin()
+val bubbleHeight = dp(56f)
+val content = TextView(this).apply {
+this.text = text
+textSize = if (text.length <= 1) 28f else 22f
+setTypeface(typeface, Typeface.BOLD)
+setTextColor(s.keyText)
+gravity = Gravity.CENTER
+includeFontPadding = false
+background = GradientDrawable().apply {
+cornerRadius = dp(12f).toFloat()
+setColor(s.keyBg)
+setStroke(dp(1f), s.accent)
+}
+}
+val width = if (anchor.width > 0) anchor.width else dp(56f)
+bubblePopup = PopupWindow(content, width, bubbleHeight, false).apply {
+isTouchable = false
+elevation = dp(6f).toFloat()
+try {
+showAsDropDown(anchor, 0, -(anchor.height + bubbleHeight + dp(6f)))
+} catch (_: Exception) {
+}
+}
+handler.postDelayed({ dismissKeyBubble() }, 1200)
+}
+
+private fun dismissKeyBubble() {
+try {
+bubblePopup?.dismiss()
+} catch (_: Exception) {
+}
+bubblePopup = null
 }
 
 private var deleteRepeat: Runnable? = null
@@ -940,12 +1033,30 @@ commitText(opt)
 
 private fun addRow(parent: LinearLayout, keys: List<Key>) {
 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
-keys.forEach { row.addView(keyView(it))}
+keys.forEach { key ->
+val view = keyView(key)
+if (key.desc == "上档/分词") fullShiftKey = view
+row.addView(view)
+}
 parent.addView(row, matchWrap())
+}
+
+private fun shiftKeyLabel(): String =
+if (settings.lang == Lang.ZH && composing.isNotEmpty()) "分词"
+else if (capsLock) "⇪" else "⇧"
+
+private fun updateFullShiftKey(view: TextView) {
+view.text = shiftKeyLabel()
+view.contentDescription =
+if (shiftKeyLabel() == "分词") "分词，插入拼音隔断" else "上档"
 }
 
 private fun rebuildKeyboard() {
 val area = keyboardArea?: return
+dismissKeyBubble()
+nineLeftColumn = null
+nineOneKey = null
+fullShiftKey = null
 area.removeAllViews()
 area.setBackgroundColor(skin().bg)
 when (panel) {
@@ -958,6 +1069,7 @@ Panel.ADJUST -> buildAdjustPanel(area)
 Panel.TOOLBAR_CUSTOM -> buildToolbarCustomPanel(area)
 Panel.MORE -> buildMorePanel(area)
 Panel.LANG -> buildLangPanel(area)
+Panel.KEYBOARDS -> buildKeyboardsPanel(area)
 Panel.NONE -> buildKeys(area)
 }
 }
@@ -999,7 +1111,7 @@ else -> emptyList()
 private fun buildFullKeys(area: LinearLayout) {
 // 数字行（中文/英文/德文/日文/韩文全键都给）
 addRow(area, "1234567890".map { d ->
-Key(d.toString(), func = true) {
+Key(d.toString(), func = true, bubble = d.toString()) {
 feedback()
 commitComposingRaw()
 commitText(d.toString())
@@ -1011,9 +1123,14 @@ val keys = ArrayList<Key>()
 if (rowIndex == 1) keys += Key("", weight = 0.5f, func = true) {}
 if (rowIndex == 2) {
 keys += Key(
-if (capsLock) "⇪" else "⇧", weight = 1.5f, func = true
+shiftKeyLabel(), weight = 1.5f, func = true, desc = "上档/分词"
 ) {
 feedback()
+if (settings.lang == Lang.ZH && composing.isNotEmpty()) {
+// 中文组字时左下键变分词：插入隔断影响切分（xi'an -> 西安）
+composing = SeparatorInput.insertFull(composing)
+updateComposing()
+} else {
 if (shiftOn &&!capsLock) {
 capsLock = true; shiftOn = false
 } else if (capsLock) {
@@ -1022,8 +1139,12 @@ capsLock = false
 rebuildKeyboard()
 }
 }
+}
 for (ch in rowStr) {
-keys += Key(keyLabel(ch), longPress = longPressFor(ch)) { onChar(ch)}
+keys += Key(
+keyLabel(ch), longPress = longPressFor(ch),
+bubble = ch.uppercase()
+) { onChar(ch)}
 }
 if (rowIndex == 2) {
 keys += Key("⌫", weight = 1.5f, func = true) { onDelete()}
@@ -1041,113 +1162,202 @@ Lang.JA -> listOf("、" to "、", "。" to "。")
 else -> listOf("," to ",", "." to ".")
 }
 val keys = ArrayList<Key>()
-keys += Key("符", weight = 1.2f, func = true) {
+keys += Key("符", weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[0], func = true) {
 feedback(); symbolsPage = true; rebuildKeyboard()
 }
 keys += Key(
 LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang),
-weight = 1.35f, func = true,
+weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[1], func = true,
 desc = "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘",
 longAction = { panel = Panel.LANG; rebuildKeyboard() }
 ) { toggleLang() }
-keys += Key(punct[0].first, func = true) { onPunctuation(punct[0].second)}
+keys += Key(punct[0].first, weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[2], func = true) { onPunctuation(punct[0].second)}
 keys += Key(
 if (settings.lang == Lang.ZH) "空格" else "␣",
-weight = 4f, desc = "空格"
+weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[3], desc = "空格"
 ) { onSpace()}
-keys += Key(punct[1].first, func = true) { onPunctuation(punct[1].second)}
-keys += Key("↵", weight = 1.6f, func = true) { onEnter()}
+keys += Key(punct[1].first, weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[4], func = true) { onPunctuation(punct[1].second)}
+keys += Key("↵", weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[5], func = true) { onEnter()}
 addRow(area, keys)
 }
 
 private fun buildNineKeys(area: LinearLayout) {
-// 搜狗式九键 5 列布局：左标点竖排列（跨3行）| 1/2/3 | 删除/重输/回车（跨2行）
-val grid = GridLayout(this).apply {
-columnCount = 5
-rowCount = 4
+// 九键 5 列严格网格（列宽见 KeyboardGeometry：0.9/1/1/1/1.1，中间三列等宽）：
+// 左列标点/音节筛选（跨3行）+符 | 1/4/7/123 | 2/5/8/空格 | 3/6/9/中英 | 删除/重输/回车（跨2行）
+// 底行与上方同列对齐，每行行高一致、间距横竖统一，键帽整齐划一。
+val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+fun column(weight: Float): LinearLayout {
+val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+columns.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight))
+return col
 }
-fun cell(view: View, row: Int, col: Int, rowSpan: Int = 1, weight: Float = 1f) {
-val lp = GridLayout.LayoutParams(
-GridLayout.spec(row, rowSpan, 1f),
-GridLayout.spec(col, 1, weight)
-)
-lp.width = 0
-lp.height = view.layoutParams?.height ?: keyHeight(rowSpan)
-lp.setMargins(dp(2.5f), dp(3f), dp(2.5f), dp(3f))
-view.layoutParams = lp
-grid.addView(view)
+fun columnKey(col: LinearLayout, key: Key, rows: Int = 1): TextView {
+val view = keyView(key, rows)
+view.layoutParams = LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(rows)
+).apply { setMargins(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f)) }
+col.addView(view)
+return view
 }
 fun nineKey(digit: Char, letters: String) =
-Key(letters, sub = digit.toString(), desc = "$digit $letters",
+Key(letters, sub = digit.toString(), desc = "$digit $letters", bubble = letters,
 longAction = {
 feedback()
 val r = T9Input.onLongPressDigit(digit)
 composing = r.composing
+lockedSyllables = emptyList()
+nineSeparators = emptySet()
 candidates = emptyList()
 ic()?.finishComposingText()
 if (r.commit.isNotEmpty()) commitText(r.commit)
 rebuildCandidates()
+refreshComposingKeys()
 }) { onChar(digit) }
 
-// 左列：标点竖排（， 。 ？ ！），跨 3 行
-val punctCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-listOf("，", "。", "？", "！").forEach { punct ->
-val tv = TextView(this).apply {
-text = punct
-textSize = 18f * settings.fontScale
-setTextColor(skin().funcKeyText)
-gravity = Gravity.CENTER
-includeFontPadding = false
-background = pressedBackground(skin().funcKeyBg, dp(8f).toFloat())
-isClickable = true
-contentDescription = "标点 $punct"
-setOnClickListener { onPunctuation(punct) }
-}
-punctCol.addView(tv, LinearLayout.LayoutParams(
-ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-).apply { setMargins(0, dp(2f), 0, dp(2f)) })
-}
-punctCol.layoutParams = LinearLayout.LayoutParams(0, keyHeight(3), 0.9f)
-cell(punctCol, 0, 0, rowSpan = 3, weight = 0.9f)
-
-cell(keyView(Key("@/.", sub = "1", desc = "1 @/.",
-longPress = listOf("1", "@", "/", ".", "，", "。", "？", "！")) {
-onPunctuation("@")
-}), 0, 1)
-cell(keyView(nineKey('2', "ABC")), 0, 2)
-cell(keyView(nineKey('3', "DEF")), 0, 3)
-cell(keyView(Key("⌫", func = true, desc = "删除") { onDelete() }), 0, 4, weight = 1.05f)
-
-cell(keyView(nineKey('4', "GHI")), 1, 1)
-cell(keyView(nineKey('5', "JKL")), 1, 2)
-cell(keyView(nineKey('6', "MNO")), 1, 3)
-cell(keyView(Key("重输", func = true, desc = "重输，清空当前拼音") {
-feedback()
-composing = ""
-candidates = emptyList()
-updateComposing()
-}), 1, 4, weight = 1.05f)
-
-cell(keyView(nineKey('7', "PQRS")), 2, 1)
-cell(keyView(nineKey('8', "TUV")), 2, 2)
-cell(keyView(nineKey('9', "WXYZ")), 2, 3)
-cell(keyView(Key("↵", func = true, desc = "回车") { onEnter() }, rows = 2),
-2, 4, rowSpan = 2, weight = 1.05f)
-
-cell(keyView(Key("符", func = true, desc = "符号") {
+// 左列：标点竖排 / 音节筛选列（跨 3 行）+ 符
+val leftCol = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[0])
+val leftInner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+// 高度 = 3 行键高 + 2 个行间距 + 上下边距，与相邻三行严丝合缝
+leftInner.layoutParams = LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(3) + dp(KeyboardGeometry.GAP_DP)
+).apply { setMargins(dp(2.5f), 0, dp(2.5f), 0) }
+leftCol.addView(leftInner)
+nineLeftColumn = leftInner
+rebuildNineLeftColumn(leftInner)
+columnKey(leftCol, Key("符", func = true, desc = "符号") {
 feedback(); symbolsPage = true; rebuildKeyboard()
-}), 3, 0, weight = 0.9f)
-cell(keyView(Key("123", func = true, desc = "数字键盘") {
+})
+
+// 1/4/7/123 列：1 键组字时变分词
+val col1 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[1])
+nineOneKey = columnKey(col1, Key(
+"@/.", sub = "1", desc = "1 @/.", bubble = "@/.",
+longAction = {
+if (composing.isEmpty()) {
+showLongPressOptions(listOf("1", "@", "/", ".", "，", "。", "？", "！"))
+}
+}
+) {
+if (composing.isEmpty()) {
+onPunctuation("@")
+} else {
+feedback()
+nineSeparators = SeparatorInput.insertNine(nineSeparators, composing.length)
+updateComposing()
+}
+})
+nineOneKey?.let { updateNineOneKey(it) }
+columnKey(col1, nineKey('4', "GHI"))
+columnKey(col1, nineKey('7', "PQRS"))
+columnKey(col1, Key("123", func = true, desc = "数字键盘") {
 feedback(); numericPage = true; rebuildKeyboard()
-}), 3, 1)
-cell(keyView(Key("␣", sub = "0", desc = "空格") { onSpace() }), 3, 2, weight = 2f)
-cell(keyView(Key(
+})
+
+// 2/5/8/空格 列
+val col2 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[2])
+columnKey(col2, nineKey('2', "ABC"))
+columnKey(col2, nineKey('5', "JKL"))
+columnKey(col2, nineKey('8', "TUV"))
+columnKey(col2, Key("␣", sub = "0", desc = "空格") { onSpace() })
+
+// 3/6/9/中英 列
+val col3 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[3])
+columnKey(col3, nineKey('3', "DEF"))
+columnKey(col3, nineKey('6', "MNO"))
+columnKey(col3, nineKey('9', "WXYZ"))
+columnKey(col3, Key(
 LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang),
 func = true, desc = "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘",
 longAction = { panel = Panel.LANG; rebuildKeyboard() }
-) { toggleLang() }), 3, 3)
+) { toggleLang() })
 
-area.addView(grid, matchWrap())
+// 右功能列：删除 / 重输 / 回车（跨 2 行，高度=2行键高+间距）
+val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
+columnKey(col4, Key("⌫", func = true, desc = "删除") { onDelete() })
+columnKey(col4, Key("重输", func = true, desc = "重输，清空当前拼音") {
+feedback()
+composing = ""
+lockedSyllables = emptyList()
+nineSeparators = emptySet()
+candidates = emptyList()
+updateComposing()
+})
+columnKey(col4, Key("↵", func = true, desc = "回车") { onEnter() }, rows = 2)
+
+area.addView(columns, matchWrap())
+}
+
+/** 九键 1 键：无组字是 @/.，组字时变分词键。 */
+private fun updateNineOneKey(view: TextView) {
+if (composing.isEmpty()) {
+val full = "1\n@/."
+
+view.text = SpannableString(full).apply {
+setSpan(RelativeSizeSpan(0.55f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+}
+view.contentDescription = "1 @/."
+} else {
+view.text = "分词"
+view.contentDescription = "分词，插入拼音隔断"
+}
+}
+
+/**
+ * 九键左列：无组字时是标点竖排（， 。 ？ ！）；
+ * 组字时变成音节筛选列——点选音节锁定该段，候选只保留以它开头的词，
+ * 当前音节高亮（强调色底 + 白字）；已锁定时首项是「全部」可解除锁定。
+ */
+private fun rebuildNineLeftColumn(container: LinearLayout) {
+container.removeAllViews()
+fun item(label: String, highlighted: Boolean, desc: String, action: () -> Unit) {
+val tv = TextView(this).apply {
+text = label
+textSize = 16f * settings.fontScale
+if (highlighted) setTypeface(typeface, Typeface.BOLD)
+setTextColor(if (highlighted) Color.WHITE else skin().funcKeyText)
+gravity = Gravity.CENTER
+includeFontPadding = false
+background = pressedBackground(
+if (highlighted) skin().accent else skin().funcKeyBg,
+dp(KeyboardGeometry.KEY_CORNER_DP).toFloat()
+)
+isClickable = true
+contentDescription = desc
+setOnClickListener { action() }
+}
+container.addView(tv, LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) })
+}
+val eng = engine
+if (composing.isEmpty() || eng == null) {
+listOf("，", "。", "？", "！").forEach { punct ->
+item(punct, false, "标点 $punct") { onPunctuation(punct) }
+}
+return
+}
+val options = eng.t9SyllableOptions(composing, lockedSyllables)
+// 当前音节：首选候选拼音切分后、锁定段之后的那个音节
+val topSyllables = candidates.firstOrNull()?.pinyin
+?.let { eng.segment(it).syllables } ?: emptyList()
+val current = topSyllables.getOrNull(lockedSyllables.size)
+?: lockedSyllables.lastOrNull()
+if (lockedSyllables.isNotEmpty()) {
+item("全部", false, "全部音节，解除锁定") {
+feedback()
+lockedSyllables = emptyList()
+updateComposing()
+}
+}
+options.take(if (lockedSyllables.isNotEmpty()) 3 else 4).forEach { syl ->
+val selected = syl == current || syl == lockedSyllables.lastOrNull()
+item(syl, selected, "音节 $syl，点选锁定") {
+feedback()
+lockedSyllables = T9Filter.toggleLock(lockedSyllables, syl)
+updateComposing()
+}
+}
 }
 
 private fun buildNumericKeys(area: LinearLayout) {
@@ -1155,7 +1365,7 @@ val rows = listOf("123", "456", "789", ".0⌫")
 for (rowStr in rows) {
 addRow(area, rowStr.map { ch ->
 if (ch == '⌫') Key("⌫", func = true) { onDelete() }
-else Key(ch.toString()) {
+else Key(ch.toString(), bubble = ch.toString()) {
 feedback(); commitText(ch.toString())
 }
 } + listOf(Key("↵", func = true) { onEnter() }))
@@ -1360,6 +1570,7 @@ private fun buildToolbarCustomPanel(area: LinearLayout) {
 panelTitle(area, "定制工具栏（点选开关）")
 val names = mapOf(
 "toolbox" to "工具箱", "phrases" to "常用语", "emoji" to "表情",
+"keyboard" to "键盘选择",
 "lang" to "语言", "mode" to "九键/全键", "clipboard" to "剪贴板",
 "symbols" to "符号", "settings" to "设置"
 )
@@ -1380,6 +1591,95 @@ rebuildAll()
 }
 }
 gridButtons(area, items, columns = 4)
+}
+
+/**
+ * 键盘选择面板（工具栏 ⌨ 入口）：网格图标+文字，当前项高亮。
+ * 未实现的键盘（手写/笔画/五笔/双拼）如实标「即将推出」，
+ * 点按只提示、不假装可用——不把没做好的东西摆成能用的样子。
+ */
+private fun buildKeyboardsPanel(area: LinearLayout) {
+panelTitle(area, "键盘选择")
+val icons = mapOf(
+KeyboardChoice.PINYIN_NINE to "▦",
+KeyboardChoice.PINYIN_FULL to "⌨",
+KeyboardChoice.ENGLISH_FULL to "EN",
+KeyboardChoice.MULTILINGUAL to "🌐",
+KeyboardChoice.HANDWRITING_HALF to "✍",
+KeyboardChoice.HANDWRITING_FULL to "✎",
+KeyboardChoice.STROKE to "丶",
+KeyboardChoice.WUBI to "五",
+KeyboardChoice.SHUANGPIN to "双"
+)
+val current = KeyboardSelect.currentChoice(settings.lang, settings.keyboardMode)
+KeyboardChoice.entries.chunked(3).forEach { chunk ->
+val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+chunk.forEach { choice ->
+val selected = choice == current && choice.implemented
+val label = if (choice.implemented) {
+"${icons[choice]}\n${choice.label}"
+} else {
+"${icons[choice]}\n${choice.label}\n即将推出"
+}
+val btn = TextView(this).apply {
+text = label
+textSize = 15f * settings.fontScale
+setLineSpacing(0f, 1.15f)
+if (selected) setTypeface(typeface, Typeface.BOLD)
+setTextColor(
+when {
+selected -> Color.WHITE
+choice.implemented -> skin().keyText
+else -> skin().toolbarText
+}
+)
+gravity = Gravity.CENTER
+includeFontPadding = false
+background = pressedBackground(
+if (selected) skin().accent else skin().keyBg, dp(12f).toFloat()
+)
+isClickable = true
+contentDescription = choice.label +
+if (selected) "，当前键盘" else if (!choice.implemented) "，即将推出" else ""
+setOnClickListener {
+feedback()
+val selection = KeyboardSelect.resolve(choice, settings.keyboardMode)
+if (selection == null) {
+Toast.makeText(
+this@ShuxieImeService,
+"「${choice.label}」即将推出，敬请期待",
+Toast.LENGTH_SHORT
+).show()
+} else if (selection.openLanguagePanel) {
+panel = Panel.LANG
+rebuildKeyboard()
+} else {
+commitComposingRaw()
+settings.lang = selection.lang
+settings.keyboardMode = selection.mode
+settings.lastForeignLang = LangSwitch.lastForeignAfterSelect(
+selection.lang, settings.lastForeignLang
+)
+store.saveSettings(settings)
+if (settings.rememberLangPerApp) {
+store.rememberLangForApp(currentPackage, selection.lang)
+}
+panel = Panel.NONE
+symbolsPage = false
+rebuildAll()
+}
+}
+val lp = LinearLayout.LayoutParams(0, dp(84f), 1f)
+lp.setMargins(dp(4f), dp(4f), dp(4f), dp(4f))
+layoutParams = lp
+}
+row.addView(btn)
+}
+repeat(3 - chunk.size) {
+row.addView(View(this), LinearLayout.LayoutParams(0, dp(84f), 1f))
+}
+area.addView(row, matchWrap())
+}
 }
 
 private fun buildLangPanel(area: LinearLayout) {

@@ -28,9 +28,11 @@ data class Settings(
     var toolbarItems: List<String> = DEFAULT_TOOLBAR
 ) {
     companion object {
-        val DEFAULT_TOOLBAR = listOf("toolbox", "phrases", "emoji", "lang", "mode")
+        // 工具栏：工具箱 / 常用语 / 表情 / 键盘选择 / 语言（图标化，见 IME 服务）
+        val DEFAULT_TOOLBAR = listOf("toolbox", "phrases", "emoji", "keyboard", "lang")
         val ALL_TOOLBAR = listOf(
-            "toolbox", "phrases", "emoji", "lang", "mode", "clipboard", "symbols", "settings"
+            "toolbox", "phrases", "emoji", "keyboard", "lang", "mode",
+            "clipboard", "symbols", "settings"
         )
     }
 }
@@ -77,7 +79,14 @@ class Store(context: Context) : PersonalAdjuster {
             fH = prefs.getBoolean("fz_fh", false)
         )
         val tb = prefs.getString("toolbar", null)
-        if (!tb.isNullOrEmpty()) s.toolbarItems = tb.split(",").filter { it.isNotEmpty() }
+        if (!tb.isNullOrEmpty()) {
+            // 旧版默认工具栏（无键盘选择入口）自动升级到新默认；用户自定义过的不动
+            s.toolbarItems = if (tb == "toolbox,phrases,emoji,lang,mode") {
+                Settings.DEFAULT_TOOLBAR
+            } else {
+                tb.split(",").filter { it.isNotEmpty() }
+            }
+        }
         return s
     }
 

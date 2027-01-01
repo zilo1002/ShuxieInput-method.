@@ -89,6 +89,8 @@ class PinyinEngine(
         fuzzy: FuzzySettings = FuzzySettings(),
         limit: Int = 60
     ): List<Candidate> {
+        // 分词键插入的隔断（'）必须影响切分：xi'an 应出「西安」而不是「先」
+        if (rawInput.contains('\'')) return separatedCandidates(rawInput.lowercase(), limit)
         val input = rawInput.lowercase().filter { it in 'a'..'z' }
         if (input.isEmpty()) return emptyList()
         val pool = LinkedHashMap<String, Candidate>()
@@ -227,12 +229,114 @@ class PinyinEngine(
         SENTENCE_BASE + dpScore / maxOf(1, wordCount)
 
     /**
+     * 带分词隔断的候选（全键分词键）：按隔断切段，每段独立取词再组合；
+     * 整串精确词若字数正好等于段数（如 xi'an 的「西安」）大幅加分，
+     * 保证手动分词真的改变结果，而不是摆设。
+     */
+    fun separatedCandidates(rawInput: String, limit: Int = 60): List<Candidate> {
+        val segments = rawInput.split('\'').filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return emptyList()
+        if (segments.size == 1) return candidates(segments[0], limit = limit)
+        val concat = segments.joinToString("")
+        val pool = LinkedHashMap<String, Candidate>()
+        fun offer(word: String, consumed: Int, baseScore: Double, pinyin: String) {
+            if (word.isEmpty()) return
+            val adj = personal.adjust(word, pinyin) ?: return
+            val score = baseScore + adj
+            val old = pool[word]
+            if (old == null || score > old.score) {
+                pool[word] = Candidate(word, consumed, score, pinyin)
+            }
+        }
+        // 整串精确词：字数与段数一致说明切分正好对上，优先
+        for (e in lexicon.exact(concat)) {
+            val bonus = if (e.word.length == segments.size) 14.0 else 4.0
+            offer(e.word, rawInput.length, Lexicon.score(e.freq) + bonus, concat)
+        }
+        // 逐段组合：每段取精确词（末段可补全），DP 拼整句
+        var combos = listOf("" to 0.0)
+        segments.forEachIndexed { index, seg ->
+            val options = ArrayList<Pair<String, Double>>()
+            for (e in lexicon.exact(seg).take(6)) {
+                options += e.word to segmentScore(e)
+            }
+            sentenceCandidates(seg).take(2).forEach {
+                options += it.word to (it.score - SENTENCE_BASE)
+            }
+            if (options.isEmpty() && index == segments.lastIndex) {
+                for (e in lexicon.completions(seg, 10)) {
+                    options += e.word to (segmentScore(e) - 2.0)
+                }
+            }
+            if (options.isEmpty()) {
+                // 某段无词：保留拼音本身占位，不让整串候选消失
+                options += seg to -20.0
+            }
+            combos = combos.flatMap { (word, score) ->
+                options.map { (w, s) -> (word + w) to (score + s) }
+            }.sortedByDescending { it.second }.take(40)
+        }
+        for ((word, score) in combos) {
+            offer(word, rawInput.length, sentenceScore(score, segments.size) + 6.0, concat)
+        }
+        // 首段候选：选后剩余段继续组字
+        for (e in lexicon.exact(segments[0]).take(3)) {
+            offer(
+                e.word, segments[0].length + 1,
+                Lexicon.score(e.freq) * 0.75, segments[0]
+            )
+        }
+        return pool.values.sortedByDescending { it.score }.take(limit)
+    }
+
+    /**
+     * 九键音节筛选列的选项：当前未锁定段开头可能的音节。
+     * 如打 64（ni/mi）时给出 mi、ni、m、n——完整音节在前，
+     * 能继续拼的声母其次，独立单字母音节最后；最多 4 个，正好一列。
+     * [locked] 为已锁定音节，选项针对锁定之后剩余的数字。
+     */
+    fun t9SyllableOptions(digits: String, locked: List<String> = emptyList()): List<String> {
+        val remaining = T9Filter.remainingDigits(digits, locked)
+        if (remaining.isEmpty()) return locked.takeLast(1)
+        val complete = lexicon.syllables.filter { syl ->
+            val code = Lexicon.t9Code(syl)
+            // 排除 ng 这类无元音的怪音节（单字母声母 m/n 除外），
+            // 否则它会挤掉 mi/ni/m/n 这种真正能选的音节
+            val hasVowel = syl.any { it in "aeiouv" }
+            (hasVowel || syl.length == 1) &&
+                code.length <= remaining.length && remaining.startsWith(code)
+        }
+        fun freqOf(syl: String): Int = lexicon.exact(syl).firstOrNull()?.freq ?: 0
+        fun isInitialOfLonger(syl: String): Boolean =
+            syl.length == 1 && complete.any { it.length > 1 && it.startsWith(syl) }
+        return complete.sortedWith(
+            compareByDescending<String> { it.length > 1 }
+                .thenByDescending { isInitialOfLonger(it) }
+                .thenByDescending { freqOf(it) }
+                .thenBy { it }
+        ).take(4)
+    }
+
+    /**
      * 九键候选：digits 为 2-9 数字串。
      * 精确词 + 前缀补全（输入中途）+ 数字串连拼切分，三路一起给候选；
      * 只查精确词会在打字中途（如 nihao 打到 644）候选为空，只剩数字组字。
      */
-    fun t9Candidates(digits: String, limit: Int = 60): List<Candidate> {
+    fun t9Candidates(
+        digits: String,
+        limit: Int = 60,
+        lockedSyllables: List<String> = emptyList(),
+        separators: Set<Int> = emptySet()
+    ): List<Candidate> {
         if (digits.isEmpty() || digits.any { it !in '2'..'9' }) return emptyList()
+        // 分词键的隔断优先：按段组合候选
+        val validSeparators = separators.filter { it in 1 until digits.length }.toSet()
+        if (validSeparators.isNotEmpty()) {
+            return t9SeparatedCandidates(digits, validSeparators, limit)
+        }
+        if (lockedSyllables.isNotEmpty()) {
+            return t9LockedCandidates(digits, lockedSyllables, limit)
+        }
         val pool = LinkedHashMap<String, Candidate>()
         fun offer(word: String, consumed: Int, baseScore: Double, pinyin: String) {
             if (word.isEmpty()) return
@@ -255,6 +359,98 @@ class PinyinEngine(
         // 3. 连拼切分：数字串切成几段精确词，整句候选 + 首词候选
         t9SentenceCandidates(digits).forEach {
             offer(it.word, it.consumed, it.score, it.pinyin)
+        }
+        return pool.values.sortedByDescending { it.score }.take(limit)
+    }
+
+    /**
+     * 音节筛选锁定后的候选：只保留拼音以锁定音节开头的词。
+     * 如 64 锁定 ni 后，「你」类在前、「迷」类（mi）被过滤掉。
+     */
+    fun t9LockedCandidates(
+        digits: String,
+        locked: List<String>,
+        limit: Int = 60
+    ): List<Candidate> {
+        val prefix = locked.joinToString("")
+        val pool = LinkedHashMap<String, Candidate>()
+        fun offer(word: String, consumed: Int, baseScore: Double, pinyin: String) {
+            if (word.isEmpty()) return
+            val adj = personal.adjust(word, pinyin) ?: return
+            val score = baseScore + adj
+            val old = pool[word]
+            if (old == null || score > old.score) {
+                pool[word] = Candidate(word, consumed, score, pinyin)
+            }
+        }
+        // 拼音以锁定音节开头的词，按九键码与已输入数字的关系打分
+        for (e in lexicon.pinyinPrefixEntries(prefix)) {
+            val code = Lexicon.t9Code(e.pinyin)
+            when {
+                code == digits ->
+                    offer(e.word, digits.length, Lexicon.score(e.freq) + 8.0, e.pinyin)
+                code.startsWith(digits) ->
+                    offer(
+                        e.word, digits.length,
+                        Lexicon.score(e.freq) + 3.0 - (code.length - digits.length) * 0.8,
+                        e.pinyin
+                    )
+                digits.startsWith(code) && e.pinyin.length > prefix.length ->
+                    // 锁定段之后的整词已打完（如锁定 ni 后打完 hao）：整句方向
+                    offer(e.word, code.length, Lexicon.score(e.freq) * 0.75, e.pinyin)
+            }
+        }
+        // 连拼整句里拼音以锁定音节开头的也保留
+        for (cand in t9SentenceCandidates(digits)) {
+            if (cand.pinyin.startsWith(prefix)) {
+                offer(cand.word, cand.consumed, cand.score + 2.0, cand.pinyin)
+            }
+        }
+        // 兜底：锁定后无词时退回普通候选，避免候选栏空白
+        if (pool.isEmpty()) return t9Candidates(digits, limit)
+        return pool.values.sortedByDescending { it.score }.take(limit)
+    }
+
+    /** 九键分词隔断后的候选：按隔断切段组合，整串精确词字数对上段数时优先。 */
+    fun t9SeparatedCandidates(
+        digits: String,
+        separators: Set<Int>,
+        limit: Int = 60
+    ): List<Candidate> {
+        val bounds = listOf(0) + separators.sorted() + listOf(digits.length)
+        val segments = bounds.zipWithNext { a, b -> digits.substring(a, b) }
+            .filter { it.isNotEmpty() }
+        if (segments.size <= 1) return t9Candidates(digits, limit)
+        val pool = LinkedHashMap<String, Candidate>()
+        fun offer(word: String, consumed: Int, baseScore: Double, pinyin: String) {
+            if (word.isEmpty()) return
+            val adj = personal.adjust(word, pinyin) ?: return
+            val score = baseScore + adj
+            val old = pool[word]
+            if (old == null || score > old.score) {
+                pool[word] = Candidate(word, consumed, score, pinyin)
+            }
+        }
+        for (e in lexicon.byT9(digits)) {
+            val bonus = if (e.word.length == segments.size) 14.0 else 4.0
+            offer(e.word, digits.length, Lexicon.score(e.freq) + bonus, e.pinyin)
+        }
+        var combos = listOf(Triple("", "", 0.0))
+        for (seg in segments) {
+            val options = lexicon.byT9(seg).take(6)
+                .map { Triple(it.word, it.pinyin, segmentScore(it)) }
+                .ifEmpty {
+                    t9Candidates(seg, 6).map {
+                        Triple(it.word, it.pinyin, it.score - SENTENCE_BASE)
+                    }
+                }
+                .ifEmpty { listOf(Triple(seg, seg, -20.0)) }
+            combos = combos.flatMap { (word, py, score) ->
+                options.map { (w, p, s) -> Triple(word + w, py + p, score + s) }
+            }.sortedByDescending { it.third }.take(40)
+        }
+        for ((word, py, score) in combos) {
+            offer(word, digits.length, sentenceScore(score, segments.size) + 6.0, py)
         }
         return pool.values.sortedByDescending { it.score }.take(limit)
     }
@@ -389,4 +585,50 @@ object ComposingCommit {
         if (full != null) return full.word
         return if (nineKey) "" else composing
     }
+}
+
+/**
+ * 九键音节筛选的锁定状态规则（纯逻辑，可单元测试）：
+ * 点选左列音节即锁定该段，候选只保留以它开头的词；
+ * 退格删到锁定段以内时自动解除超出部分的锁定。
+ */
+object T9Filter {
+    /** 锁定音节占多少位数字。 */
+    fun lockedCodeLength(locked: List<String>): Int =
+        locked.sumOf { Lexicon.t9Code(it).length }
+
+    /** 锁定之后还剩多少数字未定音节。 */
+    fun remainingDigits(digits: String, locked: List<String>): String =
+        digits.drop(lockedCodeLength(locked).coerceAtMost(digits.length))
+
+    /** 数字变短后，解除已经超出数字长度的锁定（从最后一个开始）。 */
+    fun pruneLocks(digits: String, locked: List<String>): List<String> {
+        val out = locked.toMutableList()
+        while (out.isNotEmpty() && lockedCodeLength(out) > digits.length) {
+            out.removeAt(out.lastIndex)
+        }
+        return out
+    }
+
+    /** 点选音节：追加锁定；若点的正是已锁定的最后一个音节则解除它（再点一次取消）。 */
+    fun toggleLock(locked: List<String>, syllable: String): List<String> =
+        if (locked.lastOrNull() == syllable) locked.dropLast(1) else locked + syllable
+}
+
+/**
+ * 分词键规则（纯逻辑，可单元测试）：
+ * 全键在组字中插入 ' 隔断；九键记录隔断所在的数字位置。
+ * 空组字、已以隔断结尾时不重复插入。
+ */
+object SeparatorInput {
+    fun insertFull(composing: String): String =
+        if (composing.isEmpty() || composing.endsWith('\'')) composing
+        else "$composing'"
+
+    fun insertNine(separators: Set<Int>, digitsLength: Int): Set<Int> =
+        if (digitsLength <= 0) separators else separators + digitsLength
+
+    /** 数字变短后，超出范围的隔断作废。 */
+    fun pruneNine(separators: Set<Int>, digitsLength: Int): Set<Int> =
+        separators.filter { it in 1 until digitsLength }.toSet()
 }

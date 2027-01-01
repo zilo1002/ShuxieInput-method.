@@ -57,6 +57,26 @@ class Lexicon private constructor(
 
     fun byInitials(initials: String): List<LexEntry> = byInitials[initials].orEmpty()
 
+    /**
+     * 拼音以 [prefix] 开头的全部词条（按词频降序，最多 [limit] 条）。
+     * 九键音节筛选锁定首音节后，用它找「拼音以锁定音节开头」的词，
+     * 再按九键码过滤；靠排序拼音二分定位，不全表扫描。
+     */
+    fun pinyinPrefixEntries(prefix: String, limit: Int = 2000): List<LexEntry> {
+        if (prefix.isEmpty()) return emptyList()
+        var lo = sortedPinyins.binarySearch(prefix)
+        if (lo < 0) lo = -lo - 1
+        val out = ArrayList<LexEntry>()
+        var i = lo
+        while (i < sortedPinyins.size && out.size < limit * 2) {
+            val py = sortedPinyins[i]
+            if (!py.startsWith(prefix)) break
+            out += byPinyin[py].orEmpty()
+            i++
+        }
+        return out.sortedByDescending { it.freq }.take(limit)
+    }
+
     fun byT9(digits: String): List<LexEntry> = byT9[digits].orEmpty()
 
     /**

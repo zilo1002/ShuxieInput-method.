@@ -11,8 +11,8 @@ android {
         applicationId = "com.zilo1002.shuxie"
         minSdk = 35
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.1.2"
+        versionCode = 5
+        versionName = "0.1.1.3"
     }
 
     buildTypes {

@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.2 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.3 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.2 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.3 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -187,6 +187,16 @@ ShuxieInput-method./
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
 
+### [0.1.1.3] — 2027-01-01
+
+- 新增：九键音节筛选列——组字时左列由标点竖排变成候选音节（如打 64 出现 ni/mi/n/m），点选锁定该段、候选只保留以它开头的词，当前音节高亮；无组字时恢复标点竖排
+- 新增：分词键——九键组字时 1 键变「分词」、全键组字时左下键变「分词」，点按插入拼音隔断并真实影响切分与候选（如 xi'an 首选「西安」）
+- 新增：键盘选择面板——工具栏 ⌨ 入口打开网格面板（拼音九键/拼音全键/英文全键/多语言键盘，当前项高亮）；半屏手写/全屏手写/笔画/五笔/双拼按路线图未实现，面板中明确标注「即将推出」，点按只提示不假装可用
+- 新增：按键按下气泡放大（全键字母、九键字母串、数字键），跟随皮肤配色；候选栏首选整词/整句高亮胶囊、拼音切分小字、展开箭头
+- 改进：中英互切记住上次中文键盘类型（九键切英文再切回仍是九键）；工具栏图标化（工具箱/常用语/表情/键盘选择/语言）
+- 修复：九键几何布局平均对齐——5 列严格网格（列宽 0.9/1/1/1/1.1，中间三列等宽），行高一致、键间距横竖统一 5dp，跨行键（左列/回车）高度等于所跨行高加间距，底行与上方同列对齐；全键底行权重合计与其它行一致
+- 说明：debug 测试构建，未经真机验证
+
 ### [0.1.1.2] — 2027-01-01
 
 - 改进：中/英键点按只在中文与上次外语间一键互切（不再五种轮换），键面显示「中/EN」式去向；长按打开大号选择面板，中/英/德/日/韩与九键/全键一屏点选、当前项高亮；工具栏语言/九键全键改为醒目胶囊按钮；组合态中切换先上屏首选汉字，不丢字
@@ -248,7 +258,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.2 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.3 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -296,7 +306,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.2 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.3 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -370,6 +380,16 @@ ShuxieInput-method./
 ## 📜 Version History
 
 Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.1.9 is 0.1.2.0).
+
+### [0.1.1.3] — 2027-01-01
+
+- Added: 9-key syllable filter column — while composing, the left column switches from vertical punctuation to candidate syllables (e.g. ni/mi/n/m after typing 64); tapping one locks that segment and filters candidates to words starting with it, with the current syllable highlighted; punctuation returns when not composing
+- Added: segmentation key — the 1 key (9-key) and bottom-left key (full-key) become a segmentation key while composing; tapping inserts a pinyin break that really affects segmentation and candidates (e.g. xi'an ranks 西安 first)
+- Added: keyboard selection panel — the toolbar ⌨ entry opens a grid panel (Pinyin 9-key / Pinyin full-key / English full-key / Multilingual, current choice highlighted); half/full-screen handwriting, stroke, Wubi and Shuangpin are not yet implemented per the roadmap and are explicitly marked "coming soon" in the panel — tapping only shows a notice
+- Added: key press bubble magnification (full-key letters, 9-key letter groups, digit keys) following the skin colors; candidate bar highlights the top word/sentence as a pill, with segmented pinyin and an expand arrow
+- Improved: Chinese/English toggling remembers the last Chinese keyboard type (9-key → English → back to 9-key); icon-based toolbar (toolbox / phrases / emoji / keyboard selection / language)
+- Fixed: even 9-key geometry — strict 5-column grid (column weights 0.9/1/1/1/1.1, middle three columns equal), uniform row height and 5dp key gaps both ways, spanning keys (left column / enter) exactly as tall as the rows plus gaps they span, bottom row aligned to the columns above; full-key bottom row weights sum to the same total as other rows
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.1] — 2027-01-01
 
