@@ -2,7 +2,7 @@
 
 一款为自己打字更顺手而做的安卓中文拼音输入法：选词要准，语言切换要顺，核心输入离线可用。
 
-![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
+![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
 > 当前状态：需求规划中，尚未开始开发，暂无可下载版本。本文中标注「规划」的内容均为设计目标，不代表已经实现。
 
@@ -157,7 +157,8 @@
 
 ```text
 ShuxieInput-method./
-└── README.md    # 本文件：定位、第一版范围与路线图
+├── README.md    # 本文件：定位、第一版范围与路线图
+└── LICENSE      # Apache License 2.0
 ```
 
 ## 📜 版本历史
@@ -176,7 +177,7 @@ ShuxieInput-method./
 
 ---
 
-© 2027 zilo1002. 授权方式尚未确定；在 LICENSE 文件添加前，本仓库未授予开源许可。
+© 2027 zilo1002. 本项目基于 Apache License 2.0 开源，详见 [LICENSE](LICENSE)。
 
 ---
 
@@ -188,7 +189,7 @@ ShuxieInput-method./
 
 An Android Chinese pinyin input method built first for its author's own typing: accurate candidates, in-typing language switching, and offline core input.
 
-![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
+![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
 > Status: requirements planning. Development has not started and there is no downloadable build yet. Items marked as planned are design goals, not shipped features.
 
@@ -283,7 +284,8 @@ Development has not started. Planned direction: native Android (Kotlin), a hybri
 
 ```text
 ShuxieInput-method./
-└── README.md    # Positioning, v1 scope, and roadmap
+├── README.md    # Positioning, v1 scope, and roadmap
+└── LICENSE      # Apache License 2.0
 ```
 
 ## 📜 Version History
@@ -302,4 +304,4 @@ Please use [Issues](https://github.com/zilo1002/ShuxieInput-method./issues) for 
 
 ---
 
-© 2027 zilo1002. Licensing is not decided yet; no open-source license is granted until a LICENSE file is added.
+© 2027 zilo1002. This project is open source under the Apache License 2.0. See [LICENSE](LICENSE) for details.
