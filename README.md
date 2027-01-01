@@ -111,7 +111,7 @@
 
 | 平台 | 最低版本 | 备注 |
 |------|------|------|
-| Android | 待定（规划 Android 10 / API 29 起） | 以正式工程配置为准，确定后更新本节 |
+| Android | Android 15（API 35）起 | 第一版目标系统；以正式工程配置为准 |
 
 ## 🚀 使用方式
 
@@ -243,7 +243,7 @@ No release yet. Version 1 will be published as an APK in this repository's Relea
 
 | Platform | Minimum version | Notes |
 |------|------|------|
-| Android | TBD (planned Android 10 / API 29 and later) | To be confirmed by the actual project configuration |
+| Android | Android 15 (API 35) and later | Version 1 target; subject to the actual project configuration |
 
 ## 🚀 How to Use
 
