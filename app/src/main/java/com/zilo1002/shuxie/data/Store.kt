@@ -1,0 +1,505 @@
+package com.zilo1002.shuxie.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.zilo1002.shuxie.engine.FuzzySettings
+import com.zilo1002.shuxie.engine.PersonalAdjuster
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.ln
+import kotlin.math.max
+
+enum class Lang(val code: String, val label: String) {
+    ZH("zh", "中"), EN("en", "EN"), DE("de", "DE"), JA("ja", "日"), KO("ko", "한");
+
+    companion object {
+        fun fromCode(code: String?): Lang = entries.firstOrNull { it.code == code } ?: ZH
+    }
+}
+
+enum class KeyboardMode { FULL, NINE }
+
+data class Settings(
+    var lang: Lang = Lang.ZH,
+    var keyboardMode: KeyboardMode = KeyboardMode.FULL,
+    var skin: Int = 0,
+    var nightMode: Boolean = false,
+    var traditional: Boolean = false,
+    var oneHand: Int = 0, // 0 关，1 左，2 右
+    var raiseDp: Int = 0,
+    var keyHeightScale: Float = 1.0f,
+    var fontScale: Float = 1.0f,
+    var sound: Boolean = false,
+    var vibrate: Boolean = true,
+    var incognito: Boolean = false,
+    var rememberLangPerApp: Boolean = true,
+    var fuzzy: FuzzySettings = FuzzySettings(),
+    var toolbarItems: List<String> = DEFAULT_TOOLBAR
+) {
+    companion object {
+        val DEFAULT_TOOLBAR = listOf("toolbox", "phrases", "emoji", "lang", "mode")
+        val ALL_TOOLBAR = listOf(
+            "toolbox", "phrases", "emoji", "lang", "mode", "clipboard", "symbols", "settings"
+        )
+    }
+}
+
+data class Phrase(val abbr: String, val text: String)
+data class ClipItem(val text: String, val time: Long, val pinned: Boolean = false)
+
+/**
+ * 全部本地数据：设置、个人词库、常用语、剪贴板、表情最近使用、按应用语言。
+ * 只存 SharedPreferences，不联网。
+ */
+class Store(context: Context) : PersonalAdjuster {
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("shuxie", Context.MODE_PRIVATE)
+
+    // ---------- 设置 ----------
+    fun loadSettings(): Settings {
+        val s = Settings()
+        s.lang = Lang.fromCode(prefs.getString("lang", "zh"))
+        s.keyboardMode =
+            if (prefs.getString("kbmode", "full") == "nine") KeyboardMode.NINE else KeyboardMode.FULL
+        s.skin = prefs.getInt("skin", 0)
+        s.nightMode = prefs.getBoolean("night", false)
+        s.traditional = prefs.getBoolean("traditional", false)
+        s.oneHand = prefs.getInt("onehand", 0)
+        s.raiseDp = prefs.getInt("raise", 0)
+        s.keyHeightScale = prefs.getFloat("keyh", 1.0f)
+        s.fontScale = prefs.getFloat("font", 1.0f)
+        s.sound = prefs.getBoolean("sound", false)
+        s.vibrate = prefs.getBoolean("vibrate", true)
+        s.incognito = prefs.getBoolean("incognito", false)
+        s.rememberLangPerApp = prefs.getBoolean("rememberlang", true)
+        s.fuzzy = FuzzySettings(
+            zhZ = prefs.getBoolean("fz_zhz", false),
+            chC = prefs.getBoolean("fz_chc", false),
+            shS = prefs.getBoolean("fz_shs", false),
+            nL = prefs.getBoolean("fz_nl", false),
+            inIng = prefs.getBoolean("fz_ining", false),
+            enEng = prefs.getBoolean("fz_eneng", false),
+            anAng = prefs.getBoolean("fz_anang", false),
+            fH = prefs.getBoolean("fz_fh", false)
+        )
+        val tb = prefs.getString("toolbar", null)
+        if (!tb.isNullOrEmpty()) s.toolbarItems = tb.split(",").filter { it.isNotEmpty() }
+        return s
+    }
+
+    fun saveSettings(s: Settings) {
+        prefs.edit()
+            .putString("lang", s.lang.code)
+            .putString("kbmode", if (s.keyboardMode == KeyboardMode.NINE) "nine" else "full")
+            .putInt("skin", s.skin)
+            .putBoolean("night", s.nightMode)
+            .putBoolean("traditional", s.traditional)
+            .putInt("onehand", s.oneHand)
+            .putInt("raise", s.raiseDp)
+            .putFloat("keyh", s.keyHeightScale)
+            .putFloat("font", s.fontScale)
+            .putBoolean("sound", s.sound)
+            .putBoolean("vibrate", s.vibrate)
+            .putBoolean("incognito", s.incognito)
+            .putBoolean("rememberlang", s.rememberLangPerApp)
+            .putBoolean("fz_zhz", s.fuzzy.zhZ)
+            .putBoolean("fz_chc", s.fuzzy.chC)
+            .putBoolean("fz_shs", s.fuzzy.shS)
+            .putBoolean("fz_nl", s.fuzzy.nL)
+            .putBoolean("fz_ining", s.fuzzy.inIng)
+            .putBoolean("fz_eneng", s.fuzzy.enEng)
+            .putBoolean("fz_anang", s.fuzzy.anAng)
+            .putBoolean("fz_fh", s.fuzzy.fH)
+            .putString("toolbar", s.toolbarItems.joinToString(","))
+            .apply()
+    }
+
+    // ---------- 按应用记住语言 ----------
+    fun langForApp(pkg: String?): Lang? {
+        if (pkg.isNullOrEmpty()) return null
+        val code = prefs.getString("applang_$pkg", null) ?: return null
+        return Lang.fromCode(code)
+    }
+
+    fun rememberLangForApp(pkg: String?, lang: Lang) {
+        if (pkg.isNullOrEmpty()) return
+        prefs.edit().putString("applang_$pkg", lang.code).apply()
+    }
+
+    // ---------- 个人词库 ----------
+    // 结构：word -> {pinyin, count, last, pinned, demoted, deleted}
+    private data class PersonalWord(
+        var pinyin: String, var count: Int, var last: Long,
+        var pinned: Boolean = false, var demoted: Boolean = false,
+        var deleted: Boolean = false, var userCreated: Boolean = false
+    )
+
+    private var personalCache: MutableMap<String, PersonalWord>? = null
+
+    private fun personal(): MutableMap<String, PersonalWord> {
+        personalCache?.let { return it }
+        val map = HashMap<String, PersonalWord>()
+        val raw = prefs.getString("personal", null)
+        if (!raw.isNullOrEmpty()) {
+            try {
+                val obj = JSONObject(raw)
+                for (word in obj.keys()) {
+                    val o = obj.getJSONObject(word)
+                    map[word] = PersonalWord(
+                        pinyin = o.optString("py"),
+                        count = o.optInt("c"),
+                        last = o.optLong("t"),
+                        pinned = o.optBoolean("pin"),
+                        demoted = o.optBoolean("dem"),
+                        deleted = o.optBoolean("del"),
+                        userCreated = o.optBoolean("uc")
+                    )
+                }
+            } catch (_: Exception) {
+            }
+        }
+        personalCache = map
+        return map
+    }
+
+    private fun savePersonal() {
+        val obj = JSONObject()
+        for ((word, pw) in personal()) {
+            obj.put(word, JSONObject().apply {
+                put("py", pw.pinyin); put("c", pw.count); put("t", pw.last)
+                put("pin", pw.pinned); put("dem", pw.demoted)
+                put("del", pw.deleted); put("uc", pw.userCreated)
+            })
+        }
+        prefs.edit().putString("personal", obj.toString()).apply()
+    }
+
+    /** 学习：用户选了某个词。无痕/敏感场景由调用方拦截，不要调用。 */
+    fun learn(word: String, pinyin: String) {
+        if (word.isEmpty()) return
+        val map = personal()
+        val pw = map.getOrPut(word) { PersonalWord(pinyin, 0, 0) }
+        if (pw.pinyin.isEmpty()) pw.pinyin = pinyin
+        pw.count += 1
+        pw.last = System.currentTimeMillis()
+        pw.deleted = false
+        // 词频衰减：条目过多时清掉长期不用且次数低的
+        if (map.size > 8000) {
+            val cutoff = System.currentTimeMillis() - 180L * 24 * 3600 * 1000
+            val it = map.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (!e.value.pinned && !e.value.userCreated &&
+                    e.value.count <= 1 && e.value.last < cutoff
+                ) it.remove()
+            }
+        }
+        savePersonal()
+    }
+
+    fun pinWord(word: String, pinyin: String, pin: Boolean) {
+        val pw = personal().getOrPut(word) { PersonalWord(pinyin, 0, System.currentTimeMillis()) }
+        pw.pinned = pin
+        if (pin) pw.demoted = false
+        savePersonal()
+    }
+
+    fun demoteWord(word: String, pinyin: String) {
+        val pw = personal().getOrPut(word) { PersonalWord(pinyin, 0, System.currentTimeMillis()) }
+        pw.demoted = true
+        pw.pinned = false
+        savePersonal()
+    }
+
+    fun deleteWord(word: String, pinyin: String) {
+        val pw = personal().getOrPut(word) { PersonalWord(pinyin, 0, System.currentTimeMillis()) }
+        pw.deleted = true
+        pw.pinned = false
+        savePersonal()
+    }
+
+    fun addUserWord(word: String, pinyin: String) {
+        val pw = personal().getOrPut(word) { PersonalWord(pinyin, 0, System.currentTimeMillis()) }
+        pw.pinyin = pinyin
+        pw.userCreated = true
+        pw.deleted = false
+        pw.count = max(pw.count, 5)
+        savePersonal()
+    }
+
+    fun personalWordList(): List<Triple<String, String, Int>> =
+        personal().entries.filter { !it.value.deleted }
+            .map { Triple(it.key, it.value.pinyin, it.value.count) }
+            .sortedByDescending { it.third }
+
+    override fun adjust(word: String, pinyin: String): Double? {
+        val pw = personal()[word] ?: return 0.0
+        if (pw.deleted) return null
+        var score = 0.0
+        if (pw.pinned) score += 30.0
+        if (pw.demoted) score -= 12.0
+        if (pw.count > 0) {
+            // 学习加成带时间衰减：半衰期约 60 天
+            val ageDays = (System.currentTimeMillis() - pw.last) / 86400000.0
+            val decay = Math.pow(0.5, ageDays / 60.0)
+            score += ln(pw.count.toDouble() + 1.0) * 2.2 * decay
+        }
+        return score
+    }
+
+    override fun userWords(pinyin: String): List<Pair<String, Int>> =
+        personal().entries
+            .filter { it.value.userCreated && !it.value.deleted && it.value.pinyin == pinyin }
+            .map { it.key to (it.value.count * 100 + 500) }
+
+    override fun userWordsByInitials(initials: String): List<Pair<String, Int>> =
+        personal().entries
+            .filter { it.value.userCreated && !it.value.deleted }
+            .filter { initialsOfPinyin(it.value.pinyin) == initials }
+            .map { it.key to (it.value.count * 100 + 500) }
+
+    private fun initialsOfPinyin(pinyin: String): String {
+        // 粗略首字母：取每个音节首字母需要音节表，这里用声母规则近似
+        val initials = StringBuilder()
+        var i = 0
+        while (i < pinyin.length) {
+            initials.append(pinyin[i])
+            // 跳过韵母
+            i++
+            if (i < pinyin.length && pinyin[i] == 'h' &&
+                (pinyin[i - 1] == 'z' || pinyin[i - 1] == 'c' || pinyin[i - 1] == 's')
+            ) i++
+            while (i < pinyin.length && pinyin[i] in "aeiouv") i++
+            if (i < pinyin.length && pinyin[i] == 'n') {
+                i++
+                if (i < pinyin.length && pinyin[i] == 'g') i++
+            } else if (i < pinyin.length && pinyin[i] == 'r') {
+                i++
+            }
+        }
+        return initials.toString()
+    }
+
+    // ---------- 常用语 ----------
+    fun phrases(): List<Phrase> {
+        val raw = prefs.getString("phrases", null) ?: return defaultPhrases()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                Phrase(o.optString("a"), o.optString("t"))
+            }
+        } catch (_: Exception) {
+            defaultPhrases()
+        }
+    }
+
+    fun savePhrases(list: List<Phrase>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("a", it.abbr).put("t", it.text)) }
+        prefs.edit().putString("phrases", arr.toString()).apply()
+    }
+
+    private fun defaultPhrases(): List<Phrase> = listOf(
+        Phrase("dz", "地址："),
+        Phrase("dh", "电话："),
+        Phrase("yx", "邮箱："),
+        Phrase("xiexie", "谢谢！"),
+        Phrase("shao deng", "稍等一下，我马上回复。"),
+        Phrase("haode", "好的，没问题。")
+    )
+
+    // ---------- 剪贴板 ----------
+    fun clipboard(): List<ClipItem> {
+        val raw = prefs.getString("clipboard", null) ?: return emptyList()
+        val now = System.currentTimeMillis()
+        val list = try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                ClipItem(o.optString("t"), o.optLong("time"), o.optBoolean("pin"))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        // 未固定的 7 天过期
+        return list.filter { it.pinned || now - it.time < 7L * 24 * 3600 * 1000 }
+    }
+
+    fun addClipboard(text: String) {
+        val t = text.trim()
+        if (t.isEmpty() || t.length > 2000) return
+        if (looksSensitive(t)) return
+        val list = clipboard().toMutableList()
+        list.removeAll { it.text == t && !it.pinned }
+        list.add(0, ClipItem(t, System.currentTimeMillis()))
+        saveClipboard(list.take(50))
+    }
+
+    fun togglePinClip(text: String) {
+        val list = clipboard().map {
+            if (it.text == text) it.copy(pinned = !it.pinned) else it
+        }
+        saveClipboard(list)
+    }
+
+    fun removeClip(text: String) {
+        saveClipboard(clipboard().filter { it.text != text })
+    }
+
+    private fun saveClipboard(list: List<ClipItem>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(
+                JSONObject().put("t", it.text).put("time", it.time).put("pin", it.pinned)
+            )
+        }
+        prefs.edit().putString("clipboard", arr.toString()).apply()
+    }
+
+    /** 验证码/纯数字长串等敏感内容不进剪贴板历史。 */
+    fun looksSensitive(text: String): Boolean {
+        val t = text.trim()
+        if (t.matches(Regex("\\d{4,8}"))) return true
+        if (t.contains("验证码") && t.any { it.isDigit() }) return true
+        if (t.matches(Regex("[0-9 ]{13,25}"))) return true // 疑似卡号
+        return false
+    }
+
+    // ---------- 表情最近使用 ----------
+    fun recentEmoji(): List<String> =
+        prefs.getString("emoji_recent", "")?.split(",")?.filter { it.isNotEmpty() }
+            ?: emptyList()
+
+    fun addRecentEmoji(emoji: String) {
+        val list = (listOf(emoji) + recentEmoji().filter { it != emoji }).take(24)
+        prefs.edit().putString("emoji_recent", list.joinToString(",")).apply()
+    }
+
+    // ---------- 清除 ----------
+    fun clearLearning() {
+        personalCache = HashMap()
+        prefs.edit().remove("personal").apply()
+    }
+
+    fun clearClipboard() {
+        prefs.edit().remove("clipboard").apply()
+    }
+
+    fun clearAll() {
+        personalCache = null
+        prefs.edit().clear().apply()
+    }
+
+    // ---------- 备份导出/导入 ----------
+    fun exportBackup(): String {
+        val root = JSONObject()
+        root.put("app", "shuxie")
+        root.put("version", 1)
+        root.put("phrases", JSONArray().apply {
+            phrases().forEach { put(JSONObject().put("a", it.abbr).put("t", it.text)) }
+        })
+        root.put("personal", JSONArray().apply {
+            personal().forEach { (word, pw) ->
+                if (!pw.deleted) put(
+                    JSONObject().put("w", word).put("py", pw.pinyin)
+                        .put("c", pw.count).put("pin", pw.pinned).put("uc", pw.userCreated)
+                )
+            }
+        })
+        root.put("clipboardPinned", JSONArray().apply {
+            clipboard().filter { it.pinned }.forEach { put(it.text) }
+        })
+        return root.toString(2)
+    }
+
+    /** 返回导入条目数；格式不对抛异常。 */
+    fun importBackup(json: String): Int {
+        val root = JSONObject(json)
+        var count = 0
+        root.optJSONArray("phrases")?.let { arr ->
+            val list = (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                Phrase(o.optString("a"), o.optString("t"))
+            }.filter { it.text.isNotEmpty() }
+            if (list.isNotEmpty()) {
+                savePhrases(list)
+                count += list.size
+            }
+        }
+        root.optJSONArray("personal")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val word = o.optString("w")
+                if (word.isEmpty()) continue
+                val pw = personal().getOrPut(word) {
+                    PersonalWord(o.optString("py"), 0, System.currentTimeMillis())
+                }
+                pw.pinyin = o.optString("py", pw.pinyin)
+                pw.count = max(pw.count, o.optInt("c"))
+                pw.pinned = pw.pinned || o.optBoolean("pin")
+                pw.userCreated = pw.userCreated || o.optBoolean("uc")
+                pw.deleted = false
+                count++
+            }
+            savePersonal()
+        }
+        return count
+    }
+
+    /**
+     * 导入搜狗导出的文本词库/短语。支持常见格式：
+     * - 每行一个词
+     * - 拼音,词 / 拼音 词 / 缩写=短语 / 缩写 短语
+     * 返回导入条目数。
+     */
+    fun importSogouText(text: String, pinyinOf: (String) -> String?): Int {
+        var count = 0
+        val newPhrases = phrases().toMutableList()
+        for (rawLine in text.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#")) continue
+            when {
+                line.contains('=') -> {
+                    val abbr = line.substringBefore('=').trim()
+                    val phrase = line.substringAfter('=').trim()
+                    if (abbr.isNotEmpty() && phrase.isNotEmpty()) {
+                        newPhrases.removeAll { it.abbr == abbr }
+                        newPhrases += Phrase(abbr, phrase)
+                        count++
+                    }
+                }
+                line.contains(',') || line.contains('\t') -> {
+                    val parts = line.split(',', '\t').map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                    if (parts.size >= 2) {
+                        val (a, b) = parts[0] to parts[1]
+                        if (a.all { it in 'a'..'z' || it == '\'' }) {
+                            addUserWord(b, a.replace("'", ""))
+                        } else {
+                            val py = pinyinOf(a)
+                            if (py != null) addUserWord(a, py)
+                        }
+                        count++
+                    }
+                }
+                else -> {
+                    val parts = line.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    if (parts.size >= 2 && parts[0].all { it in 'a'..'z' }) {
+                        addUserWord(parts[1], parts[0])
+                        count++
+                    } else if (parts.size == 1) {
+                        val py = pinyinOf(parts[0])
+                        if (py != null) {
+                            addUserWord(parts[0], py)
+                            count++
+                        }
+                    }
+                }
+            }
+            if (count > 20000) break
+        }
+        savePhrases(newPhrases)
+        return count
+    }
+}

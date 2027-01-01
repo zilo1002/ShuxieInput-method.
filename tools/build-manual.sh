@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# 舒写手动构建脚本（不依赖 Gradle 守护进程）。
+# 正常开发请用 ./gradlew assembleDebug；本脚本用于 Gradle 守护进程
+# 无法通信的环境（如本地 socket 受限的沙箱）下打包 debug APK。
+#
+# 需要环境变量：
+#   JAVA_HOME    JDK 17+
+#   ANDROID_HOME Android SDK（platforms/android-35、build-tools/35.0.0）
+#   KOTLINC_HOME Kotlin 编译器目录（含 bin/kotlinc、lib/kotlin-stdlib.jar）
+set -euo pipefail
+
+export PATH="$JAVA_HOME/bin:$PATH"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD="$ROOT/app/build/manual"
+AAPT2="$ANDROID_HOME/build-tools/35.0.0/aapt2"
+D8="$ANDROID_HOME/build-tools/35.0.0/d8"
+ZIPALIGN="$ANDROID_HOME/build-tools/35.0.0/zipalign"
+APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+KOTLINC="$KOTLINC_HOME/bin/kotlinc"
+STDLIB="$KOTLINC_HOME/lib/kotlin-stdlib.jar"
+
+rm -rf "$BUILD"
+mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
+
+echo "== aapt2 compile/link =="
+"$AAPT2" compile --dir "$ROOT/app/src/main/res" -o "$BUILD/res.zip"
+# aapt2 需要 manifest 带 package；Gradle 工程里由 namespace 提供，这里临时注入
+sed 's|<manifest |<manifest package="com.zilo1002.shuxie" |' \
+  "$ROOT/app/src/main/AndroidManifest.xml" > "$BUILD/AndroidManifest.xml"
+"$AAPT2" link \
+  -o "$BUILD/unsigned.apk" \
+  -I "$ANDROID_JAR" \
+  --manifest "$BUILD/AndroidManifest.xml" \
+  -A "$ROOT/app/src/main/assets" \
+  --java "$BUILD/gen" \
+  --min-sdk-version 35 \
+  --target-sdk-version 35 \
+  --version-code 1 \
+  --version-name 0.1.0 \
+  "$BUILD/res.zip"
+
+echo "== kotlinc =="
+find "$ROOT/app/src/main/java" -name '*.kt' > "$BUILD/sources.txt"
+"$KOTLINC" @"$BUILD/sources.txt" \
+  -classpath "$ANDROID_JAR" \
+  -jvm-target 17 \
+  -d "$BUILD/classes"
+
+echo "== d8 =="
+find "$BUILD/classes" -name '*.class' > "$BUILD/classes.txt"
+"$D8" --release --min-api 35 --lib "$ANDROID_JAR" \
+  --output "$BUILD/dex" @"$BUILD/classes.txt" "$STDLIB"
+
+echo "== 打包/对齐/签名 =="
+cd "$BUILD/dex" && zip -q "$BUILD/unsigned.apk" classes*.dex
+"$ZIPALIGN" -f 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
+if [ ! -f "$BUILD/debug.keystore" ]; then
+  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$BUILD/debug.keystore" \
+    -storepass android -keypass android -alias androiddebugkey \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+fi
+"$APKSIGNER" sign --ks "$BUILD/debug.keystore" --ks-pass pass:android \
+  --key-pass pass:android --out "$BUILD/shuxie-v0.1.0-debug.apk" "$BUILD/aligned.apk"
+"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.0-debug.apk" | head -5
+echo "APK: $BUILD/shuxie-v0.1.0-debug.apk"

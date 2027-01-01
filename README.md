@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：需求规划中，尚未开始开发，暂无可下载版本。本文中标注「规划」的内容均为设计目标，不代表已经实现。
+> 当前状态：第一版 0.1.0 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -19,6 +19,7 @@
 - [隐私与权限](#-隐私与权限)
 - [手势 / 快捷键](#-手势--快捷键)
 - [技术栈](#-技术栈)
+- [本地开发](#-本地开发)
 - [项目结构](#-项目结构)
 - [版本历史](#-版本历史)
 - [安全问题报告](#-安全问题报告)
@@ -27,7 +28,7 @@
 
 ## ✨ 功能亮点
 
-以下为规划目标：
+第一版已实现：
 
 - **选词要准：** 人名、口语、专业词不能总排在后面或找不到；个人词库参与候选排序，学错的词可以删。
 - **打字时直接切语言：** 中文与英文、德文、日文、韩文之间，不用跳出键盘就能切换，并按应用记住上次用的语言。
@@ -106,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无发布版本。第一版完成后将在本仓库 Releases 提供 APK。
+暂无正式发布。0.1.0 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -152,21 +153,43 @@
 
 ## 🛠 技术栈
 
-尚未开始开发。规划方向：原生 Android（Kotlin），主干单引擎 + 局部特化子引擎的混合架构；词库优先采用授权清晰的开源词典，逐项审计后内置。实际技术栈以工程建立后为准。
+原生 Android（Kotlin 2.0.21），InputMethodService，程序化 View 界面（无 Compose/AndroidX 依赖）。拼音引擎为自研 DP 切分 + 离线词库；词库数据来源与许可见 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md)。构建：Gradle 8.9 + Android Gradle Plugin 8.7.3，compileSdk/targetSdk 35，minSdk 35。
+
+## 💻 本地开发
+
+环境要求：JDK 17、Android SDK 35（platform 与 build-tools）。
+
+```bash
+./gradlew assembleDebug        # 构建 debug APK
+./gradlew testDebugUnitTest    # 运行单元测试
+```
+
+Gradle 守护进程无法通信的环境可用手动脚本：设置 `JAVA_HOME`、`ANDROID_HOME`、`KOTLINC_HOME` 后运行 `./tools/build-manual.sh`。
 
 ## 🗂 项目结构
 
 ```text
 ShuxieInput-method./
-├── README.md    # 本文件：定位、第一版范围与路线图
-└── LICENSE      # Apache License 2.0
+├── app/src/main/java/com/zilo1002/shuxie/
+│   ├── MainActivity.kt        # 启用引导、设置、导入导出
+│   ├── engine/                # 拼音/假名/韩文/联想引擎（纯逻辑，可测）
+│   ├── data/Store.kt          # 本地数据：设置、个人词库、常用语、剪贴板
+│   └── ime/                   # InputMethodService 与皮肤
+├── app/src/main/assets/       # 离线词库与词表（来源见 docs/DATA_SOURCES.md）
+├── app/src/test/              # 单元测试
+├── docs/DATA_SOURCES.md       # 数据来源与许可
+├── tools/build-manual.sh      # 无 Gradle 守护进程时的手动构建脚本
+├── README.md
+└── LICENSE                    # Apache License 2.0
 ```
 
 ## 📜 版本历史
 
-### [Unreleased]
+### [0.1.0] — 2027-01-01
 
-- 新增：项目定位、第一版范围与后续路线图（需求规划阶段）
+- 新增：第一版全部范围功能（拼音全键/九键、英文、德/日/韩基础切换、常用语与剪贴板、表情、工具箱、皮肤、模糊音、个人词库、搜狗文本导入、备份导出/导入、首次启用引导）
+- 新增：离线词库（约 10.8 万条）与数据来源说明
+- 说明：debug 测试构建，未经真机验证
 
 ## 🛡 安全问题报告
 
@@ -196,7 +219,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: requirements planning. Development has not started and there is no downloadable build yet. Items marked as planned are design goals, not shipped features.
+> Status: version 0.1.0 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -210,6 +233,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 - [Privacy & Permissions](#-privacy--permissions)
 - [Gestures / Shortcuts](#-gestures--shortcuts)
 - [Tech Stack](#-tech-stack)
+- [Local Development](#-local-development)
 - [Project Structure](#-project-structure)
 - [Version History](#-version-history)
 - [Security](#-security)
@@ -218,7 +242,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ## ✨ Features
 
-Planned:
+Implemented in v1:
 
 - **Accurate candidates:** names, colloquialisms, and professional terms should not be buried or missing; a personal lexicon feeds ranking, and wrongly learned words can be deleted.
 - **In-typing language switching:** Chinese, English, German, Japanese, and Korean without leaving the keyboard, remembered per app.
@@ -243,7 +267,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No release yet. Version 1 will be published as an APK in this repository's Releases.
+No formal release yet. 0.1.0 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -284,21 +308,43 @@ Design requirements, to be verified against actual code and dependencies once de
 
 ## 🛠 Tech Stack
 
-Development has not started. Planned direction: native Android (Kotlin), a hybrid of one main engine plus specialized sub-engines, and clearly licensed open lexicons audited before bundling.
+Native Android (Kotlin 2.0.21), InputMethodService, programmatic Views (no Compose/AndroidX). Custom DP-segmentation pinyin engine with an offline lexicon; data sources and licenses in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). Build: Gradle 8.9 + Android Gradle Plugin 8.7.3, compileSdk/targetSdk 35, minSdk 35.
+
+## 💻 Local Development
+
+Requirements: JDK 17, Android SDK 35 (platform and build-tools).
+
+```bash
+./gradlew assembleDebug        # Build the debug APK
+./gradlew testDebugUnitTest    # Run unit tests
+```
+
+Where the Gradle daemon cannot communicate, use the manual script: set `JAVA_HOME`, `ANDROID_HOME`, and `KOTLINC_HOME`, then run `./tools/build-manual.sh`.
 
 ## 🗂 Project Structure
 
 ```text
 ShuxieInput-method./
-├── README.md    # Positioning, v1 scope, and roadmap
-└── LICENSE      # Apache License 2.0
+├── app/src/main/java/com/zilo1002/shuxie/
+│   ├── MainActivity.kt        # Enablement guide, settings, import/export
+│   ├── engine/                # Pinyin/kana/Hangul/suggestion engines (pure, tested)
+│   ├── data/Store.kt          # Local data: settings, lexicon, phrases, clipboard
+│   └── ime/                   # InputMethodService and skins
+├── app/src/main/assets/       # Offline lexicon and wordlists (see docs/DATA_SOURCES.md)
+├── app/src/test/              # Unit tests
+├── docs/DATA_SOURCES.md       # Data sources and licenses
+├── tools/build-manual.sh      # Manual build without the Gradle daemon
+├── README.md
+└── LICENSE                    # Apache License 2.0
 ```
 
 ## 📜 Version History
 
-### [Unreleased]
+### [0.1.0] — 2027-01-01
 
-- Added: project positioning, version 1 scope, and roadmap (planning stage)
+- Added: full Version 1 scope (pinyin full/9-key, English, basic German/Japanese/Korean switching, phrases & clipboard, emoji, toolbox, skins, fuzzy pinyin, personal lexicon, Sogou text import, backup export/import, first-run guide)
+- Added: offline lexicon (~108k entries) with data-source documentation
+- Note: debug test build, not yet verified on a real device
 
 ## 🛡 Security
 
