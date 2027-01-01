@@ -38,9 +38,11 @@ class DesignTest {
 
     @Test
     fun syllableTextShrinksForLongSyllables() {
-        assertTrue(Design.syllableTextSize("ni") > Design.syllableTextSize("zhang"))
-        assertTrue(Design.syllableTextSize("xiao") >= Design.syllableTextSize("chuang"))
-        assertTrue(Design.syllableTextSize("chuang") >= 11f)
+        // 音节列字号统一（实机反馈忽大忽小），只有 6 字母长音节降一档
+        assertTrue(Design.syllableTextSize("ni") == Design.syllableTextSize("zhang"))
+        assertTrue(Design.syllableTextSize("xiao") > Design.syllableTextSize("chuang"))
+        assertTrue(Design.syllableTextSize("zhuang") < Design.syllableTextSize("ni"))
+        assertTrue(Design.syllableTextSize("zhuang") >= 11f)
     }
 
     @Test

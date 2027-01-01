@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.5 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.6 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.5 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.6 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.1.5）：
+按实际代码核实（0.1.1.6）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -166,6 +166,8 @@
 
 Gradle 守护进程无法通信的环境可用手动脚本：设置 `JAVA_HOME`、`ANDROID_HOME`、`KOTLINC_HOME` 后运行 `./tools/build-manual.sh`。
 
+每版交付前必须跑候选审计门禁（设置 `JAVA_HOME`、`KOTLINC_HOME` 后运行 `./tools/audit_candidates.sh`），审计不过不许打包。
+
 ## 🗂 项目结构
 
 ```text
@@ -186,6 +188,17 @@ ShuxieInput-method./
 ## 📜 版本历史
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+
+### [0.1.1.6] — 2027-01-01
+
+- 修复：九键组字显示数字串——拼音行与输入框组字改为显示拼音切分（23744 显示 ce'shi、9437446498633 显示 zhe'shi'ni'zuo'de），跟随首选候选实时更新、只截到已打位数，分段选字后剩余拼音同样显示拼音；已锁定音节与未锁定段视觉区分
+- 修复：字体仍是手写体——根因是主题字体把系统 sans-serif 映射成艺术字体，指定 sans-serif 无效。改为内置 Noto Sans CJK SC 子集字体（SIL OFL 1.1，见 docs/fonts/），绕开系统字体映射，键帽/候选/设置页必然无衬线；子集外生僻字由系统字体回退
+- 新增：键盘调节实时预览——高度/字体/抬高三条滑杆，调节面板下方保留真键盘，拖动立即变化，松手保存、取消恢复原值
+- 改进：候选展开面板整齐替换键盘区（按词长打包成行、单行不叠字、高度与键盘对齐）；九键音节列等高、字号统一、少于 4 项时填满列高不留空白
+- 改进：单字覆盖扩到 Unihan 有读音汉字——接入 Unicode Unihan 读音（kMandarin + kHanyuPinyin，Unicode 许可），单字覆盖 20925 → 41444 字，生僻字排序靠后、展开候选可达；字海 33 万为收录总量（含无读音/异体），拼音输入法覆盖的是有读音汉字，不吹 33 万
+- 修复：候选质量整类问题——功能词组补齐（这是/做的/我的等）、整句切分每段单字选项扩到 6（抠等中频字不再被挤出）、虚词单字拼凑罚分（侧是/测是不进前列）、补全多余字与分段候选不压整句首选（这是你做的/别抠嘴首选）
+- 新增：候选系统性审计门禁 `tools/audit_candidates.sh`——全部音节单字召回（全键+九键）、GB2312 一级常用字单打可达、词条召回抽样、候选无占位符、单字覆盖与生僻字抽样、实机原例回归；每版自检必跑，不过不打包
+- 说明：debug 测试构建，未经真机验证
 
 ### [0.1.1.5] — 2027-01-01
 
@@ -280,7 +293,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.5 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.6 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -328,7 +341,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.5 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.6 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -348,7 +361,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.1.5):
+Verified against the actual code (0.1.1.6):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -382,6 +395,8 @@ Requirements: JDK 17, Android SDK 35 (platform and build-tools).
 
 Where the Gradle daemon cannot communicate, use the manual script: set `JAVA_HOME`, `ANDROID_HOME`, and `KOTLINC_HOME`, then run `./tools/build-manual.sh`.
 
+Before every release, run the candidate audit gate (`./tools/audit_candidates.sh` with `JAVA_HOME` and `KOTLINC_HOME` set); do not package if it fails.
+
 ## 🗂 Project Structure
 
 ```text
@@ -402,6 +417,17 @@ ShuxieInput-method./
 ## 📜 Version History
 
 Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.1.9 is 0.1.2.0).
+
+### [0.1.1.6] — 2027-01-01
+
+- Fixed: 9-key composing showed the digit string — the pinyin row and in-editor composing text now show segmented pinyin (23744 shows ce'shi, 9437446498633 shows zhe'shi'ni'zuo'de), following the top candidate in real time and truncated to the digits typed; remaining pinyin after segment picking also shows as pinyin; locked syllables are visually distinct
+- Fixed: handwriting font persisted — theme fonts remap system sans-serif to artistic fonts, so specifying sans-serif did nothing. Now bundles a Noto Sans CJK SC subset (SIL OFL 1.1, see docs/fonts/), bypassing system font mapping so keys/candidates/settings are always sans-serif; characters outside the subset fall back to system fonts
+- Added: real-time keyboard adjustment preview — height/font/raise sliders with the real keyboard visible below the panel; dragging applies immediately, releasing saves, cancel restores original values
+- Improved: expanded candidate panel cleanly replaces the keyboard area (rows packed by word length, single-line, height aligned with the keyboard); 9-key syllable column items are equal-height with uniform type size and fill the column when fewer than 4
+- Improved: single-character coverage extended to all Unihan characters with Mandarin readings (kMandarin + kHanyuPinyin, Unicode license): 20,925 → 41,444 characters, rare characters ranked later and reachable in expanded candidates. The 330k figure for Zihai is total collected glyphs including unread/variant forms; a pinyin IME covers characters with readings, so no 330k claim
+- Fixed: candidate-quality classes — missing function phrases added （这是/做的/我的 etc.), sentence segmentation keeps 6 single-character options per segment （抠 no longer squeezed out), function-character junk penalized （侧是/测是 out of the front), completions and segment candidates no longer outrank whole-sentence top candidates （这是你做的/别抠嘴 first)
+- Added: systematic candidate audit gate `tools/audit_candidates.sh` — all-syllable single-character recall (full + 9-key), GB2312 level-1 common characters reachable, lexicon recall sampling, no placeholder candidates, single-character coverage and rare-character sampling, real-device regression cases; must pass every release before packaging
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.5] — 2027-01-01
 

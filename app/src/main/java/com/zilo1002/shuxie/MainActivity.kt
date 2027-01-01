@@ -22,6 +22,7 @@ import com.zilo1002.shuxie.data.Lang
 import com.zilo1002.shuxie.data.Phrase
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Lexicon
+import com.zilo1002.shuxie.ime.BundledFont
 
 /**
  * 舒写主界面：启用引导、试打、设置、常用语与个人词库管理、导入/导出。
@@ -31,7 +32,7 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private var root: LinearLayout? = null
 
-    // 与键盘同一设计语言（宣纸）：暖纸底、白卡片、深绿强调、系统无衬线
+    // 与键盘同一设计语言（宣纸）：暖纸底、白卡片、深绿强调、内置无衬线
     private val ink = Color.parseColor("#2B2620")
     private val accent = Color.parseColor("#2E5E4E")
     private val muted = Color.parseColor("#6B6152")
@@ -40,9 +41,8 @@ class MainActivity : Activity() {
     private val hairline = Color.parseColor("#D8CEB8")
 
     private fun TextView.applyFont(medium: Boolean = false): TextView {
-        typeface = Typeface.create(
-            if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL
-        )
+        // 内置字体绕开主题/手写字体对 sans-serif 的映射（见 BundledFont）
+        typeface = BundledFont.get(this@MainActivity, medium)
         return this
     }
 

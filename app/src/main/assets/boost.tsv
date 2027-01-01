@@ -11,6 +11,7 @@ bei	呗	15000
 bian	便	80000
 bianyi	便宜	10000
 biaoqing	表情	20000
+biekouzui	别抠嘴	15000
 bihua	笔画	20000
 bilibili	哔哩哔哩	10000
 bingren	病人	15000
@@ -152,6 +153,7 @@ kaopu	靠谱	15000
 keyi	可以	30000
 kong	空	80000
 kong	孔	60000
+kouzui	抠嘴	20000
 kuaidi	快递	40000
 kuaishou	快手	15000
 kuangjia	框架	15000
@@ -194,6 +196,7 @@ ne	呢	60000
 neicun	内存	20000
 neijuan	内卷	20000
 ng	嗯	20000
+nide	你的	60000
 nihaoma	你好吗	20000
 ning	宁	60000
 ning	凝	40000
@@ -237,6 +240,8 @@ she	折	40000
 shechu	社畜	10000
 shen	什	80000
 sheng	盛	80000
+shengpi	生僻	20000
+shengpizi	生僻字	40000
 shenme	什么	30000
 shenqing	申请	60000
 shenqingbiao	申请表	30000
@@ -264,6 +269,7 @@ shuijiao	睡觉	50000
 shuiwu	税务	12000
 shujuku	数据库	20000
 shuo	数	40000
+shuode	说的	60000
 shurufa	输入法	50000
 shuxie	舒写	100000
 siyu	思雨	6000
@@ -274,6 +280,7 @@ suibian	随便	15000
 susong	诉讼	12000
 ta	他	150000
 ta	她	120000
+tade	他的	60000
 tai	太	60000
 tang	汤	60000
 tangping	躺平	20000
@@ -302,6 +309,7 @@ wenbin	文斌	6000
 wenhua	文华	6000
 wenjie	文杰	6000
 wenti	问题	25000
+wode	我的	60000
 woxiang	我想	30000
 wu	恶	40000
 wubi	五笔	20000
@@ -350,6 +358,7 @@ xuetang	血糖	15000
 xueya	血压	15000
 ya	呀	40000
 yan	咽	40000
+yan	䶮	10
 yao	要	150000
 yao	药	80000
 yaowu	药物	15000
@@ -408,6 +417,7 @@ zheng	正	100000
 zheng	证	80000
 zhengju	证据	15000
 zher	这儿	30000
+zheshi	这是	60000
 zheyangr	这样儿	8000
 zhi	只	120000
 zhi	知	100000
@@ -436,6 +446,4 @@ zilo	zilo1002	5000
 zixuan	子轩	8000
 zuo	作	100000
 zuo	做	100000
-shengpizi	生僻字	40000
-shengpi	生僻	20000
-yan	䶮	10
+zuode	做的	60000

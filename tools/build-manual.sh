@@ -38,16 +38,20 @@ echo "== aapt2 compile/link =="
 # aapt2 需要 manifest 带 package；Gradle 工程里由 namespace 提供，这里临时注入
 sed 's|<manifest |<manifest package="com.zilo1002.shuxie" |' \
   "$ROOT/app/src/main/AndroidManifest.xml" > "$BUILD/AndroidManifest.xml"
+# 内置字体：仓库以 base64 文本存（快照推送只支持 UTF-8），构建时解码进 assets
+mkdir -p "$BUILD/assets"
+cp "$ROOT/app/src/main/assets/"* "$BUILD/assets/"
+base64 -d "$ROOT/app/src/main/font/shuxie-sans.otf.b64" > "$BUILD/assets/shuxie-sans.otf"
 "$AAPT2" link \
   -o "$BUILD/unsigned.apk" \
   -I "$ANDROID_JAR" \
   --manifest "$BUILD/AndroidManifest.xml" \
-  -A "$ROOT/app/src/main/assets" \
+  -A "$BUILD/assets" \
   --java "$BUILD/gen" \
   --min-sdk-version 35 \
   --target-sdk-version 35 \
-  --version-code 7 \
-  --version-name 0.1.1.5 \
+  --version-code 8 \
+  --version-name 0.1.1.6 \
   "$BUILD/res.zip"
 
 echo "== kotlinc =="
@@ -76,6 +80,6 @@ if [ ! -f "$BUILD/debug.keystore" ]; then
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 "$APKSIGNER" sign --ks "$BUILD/debug.keystore" --ks-pass pass:android \
-  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.5-debug.apk" "$BUILD/aligned.apk"
-"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.5-debug.apk" | head -5
-echo "APK: $BUILD/shuxie-v0.1.1.5-debug.apk"
+  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.6-debug.apk" "$BUILD/aligned.apk"
+"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.6-debug.apk" | head -5
+echo "APK: $BUILD/shuxie-v0.1.1.6-debug.apk"

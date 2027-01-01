@@ -37,14 +37,14 @@ class Lexicon private constructor(
         val initialsCache = HashMap<String, String>()
         val t9Cache = HashMap<String, String>()
         byInitials = byFreq.groupBy {
-            initialsCache.getOrPut(it.pinyin + "/" + it.word.length) {
-                initialsOf(it.pinyin, it.word.length)
+            initialsCache.getOrPut(it.pinyin + "/" + charCount(it.word)) {
+                initialsOf(it.pinyin, charCount(it.word))
             }
         }.mapValues { (_, v) -> v.take(60) }
         byT9 = byFreq.groupBy { t9Cache.getOrPut(it.pinyin) { t9Code(it.pinyin) } }
             .mapValues { (_, v) -> v.take(80) }
         sortedT9Codes = byT9.keys.sorted()
-        val singles = byFreq.filter { it.word.length == 1 }
+        val singles = byFreq.filter { charCount(it.word) == 1 }
         singlesByPinyin = singles.groupBy { it.pinyin }
         singlesByT9 = singles.groupBy { t9Cache.getOrPut(it.pinyin) { t9Code(it.pinyin) } }
     }
@@ -217,15 +217,20 @@ class Lexicon private constructor(
 
         fun score(freq: Int): Double = ln(freq.toDouble() + 1.0)
 
+        /** 字数（码点数）：扩展区生僻字是代理对，String.length 为 2 也算单字。 */
+        fun charCount(word: String): Int =
+            word.codePointCount(0, word.length)
+
         /**
          * 从 assets 构建：lexicon.tsv + cedict.tsv（CC-CEDICT 派生，CC BY-SA 4.0，
-         * 单独文件隔离许可）+ boost.tsv + syllables.txt。
+         * 单独文件隔离许可）+ unihan.tsv（Unihan 单字读音）+ boost.tsv + syllables.txt。
          */
         fun load(
             lexiconStream: InputStream,
             boost: InputStream?,
             syllableText: String,
-            cedictStream: InputStream? = null
+            cedictStream: InputStream? = null,
+            unihanStream: InputStream? = null
         ): Lexicon {
             val map = HashMap<Pair<String, String>, Int>()
             fun readInto(reader: BufferedReader) {
@@ -255,6 +260,11 @@ class Lexicon private constructor(
                 .use { readInto(it) }
             if (cedictStream != null) {
                 BufferedReader(InputStreamReader(cedictStream, Charsets.UTF_8))
+                    .use { readInto(it) }
+            }
+            if (unihanStream != null) {
+                // Unihan 单字读音补充（生僻字，词频 1，排序靠后）
+                BufferedReader(InputStreamReader(unihanStream, Charsets.UTF_8))
                     .use { readInto(it) }
             }
             if (boost != null) {

@@ -54,6 +54,113 @@ class PinyinEngine(
      */
     data class Segmentation(val syllables: List<String>, val partial: String)
 
+    /** 九键组字拼音显示的一段：[locked] 为用户点选锁定的音节，[digitLength] 对应数字位数。 */
+    data class T9DisplayPart(val text: String, val locked: Boolean, val digitLength: Int)
+
+    /**
+     * 九键组字拼音显示（搜狗惯例）：显示与已打数字串匹配的最佳切分拼音，
+     * 如 23744 -> ce'shi、64426 -> ni'hao，绝不显示原始数字串。
+     * 切分跟随当前首选候选的读音（候选变、拼音行实时变），但只截取到
+     * 已打位数——预测的后半截不冒充已输入；已锁定音节单独标记，
+     * 与未锁定段视觉区分。无候选可用时按音节表对数字串做最佳切分兜底，
+     * 实在切不出的尾巴才原样显示数字（无匹配音节时不编造拼音）。
+     */
+    fun t9DisplayParts(
+        digits: String,
+        locked: List<String> = emptyList(),
+        candidates: List<Candidate> = emptyList(),
+        separators: Set<Int> = emptySet()
+    ): List<T9DisplayPart> {
+        if (digits.isEmpty()) return emptyList()
+        val lockedParts = locked.map { T9DisplayPart(it, true, it.length) }
+        val lockedLen = T9Filter.lockedCodeLength(locked).coerceAtMost(digits.length)
+        val remaining = digits.drop(lockedLen)
+        if (remaining.isEmpty()) return lockedParts
+        val lockedPinyin = locked.joinToString("")
+        // 跟随首选：取第一个消耗全部数字、读音与数字串匹配的候选
+        val top = candidates.firstOrNull { cand ->
+            cand.consumed >= digits.length && cand.pinyin.isNotEmpty() &&
+                cand.pinyin.startsWith(lockedPinyin) &&
+                Lexicon.t9Code(cand.pinyin).startsWith(digits)
+        }
+        if (top != null) {
+            val restPinyin = top.pinyin.drop(lockedPinyin.length)
+                .take(remaining.length)
+            if (restPinyin.isNotEmpty() &&
+                Lexicon.t9Code(restPinyin) == remaining.take(restPinyin.length)
+            ) {
+                val validSeps = separators
+                    .filter { it in (lockedLen + 1) until digits.length }
+                    .map { it - lockedLen }.sorted()
+                val slices = if (validSeps.isEmpty() ||
+                    restPinyin.length < remaining.length
+                ) {
+                    listOf(restPinyin)
+                } else {
+                    val bounds = listOf(0) + validSeps + listOf(restPinyin.length)
+                    bounds.zipWithNext { a, b -> restPinyin.substring(a, b) }
+                }
+                val parts = ArrayList<T9DisplayPart>()
+                for (slice in slices) {
+                    val seg = segment(slice)
+                    val pieces = seg.syllables +
+                        listOf(seg.partial).filter { it.isNotEmpty() }
+                    if (pieces.joinToString("") == slice) {
+                        pieces.forEach { parts += T9DisplayPart(it, false, it.length) }
+                    } else {
+                        parts += T9DisplayPart(slice, false, slice.length)
+                    }
+                }
+                // 候选读音比已打位数短（极少数）：剩余数字按音节表切分补齐
+                val covered = parts.sumOf { it.digitLength }
+                if (covered < remaining.length) {
+                    parts += t9FallbackParts(remaining.drop(covered))
+                }
+                return lockedParts + parts
+            }
+        }
+        return lockedParts + t9FallbackParts(remaining)
+    }
+
+    /** 无候选读音可用时，按音节表把数字串切成音节（覆盖最长、段数最少）。 */
+    private fun t9FallbackParts(digits: String): List<T9DisplayPart> {
+        val n = digits.length
+        // dp[i] = 前 i 位数字的最佳切分（音节列表）
+        val dp = arrayOfNulls<List<String>>(n + 1)
+        dp[0] = emptyList()
+        for (i in 1..n) {
+            var best: List<String>? = null
+            for (len in 1..minOf(6, i)) {
+                val prev = dp[i - len] ?: continue
+                val code = digits.substring(i - len, i)
+                val syl = lexicon.syllables.filter {
+                    it.length == len && Lexicon.t9Code(it) == code &&
+                        (it.any { c -> c in "aeiouv" } || it.length == 1)
+                }.maxByOrNull { lexicon.exact(it).firstOrNull()?.freq ?: 0 }
+                    ?: continue
+                val cand = prev + syl
+                if (best == null || cand.size < best.size) best = cand
+            }
+            dp[i] = best
+        }
+        for (i in n downTo 0) {
+            val pre = dp[i] ?: continue
+            val parts = pre.map { T9DisplayPart(it, false, it.length) }.toMutableList()
+            if (i < n) parts += T9DisplayPart(digits.substring(i), false, n - i)
+            return parts
+        }
+        return listOf(T9DisplayPart(digits, false, n))
+    }
+
+    /** 九键组字拼音显示字符串，如 ce'shi。 */
+    fun t9DisplayPinyin(
+        digits: String,
+        locked: List<String> = emptyList(),
+        candidates: List<Candidate> = emptyList(),
+        separators: Set<Int> = emptySet()
+    ): String = t9DisplayParts(digits, locked, candidates, separators)
+        .joinToString("'") { it.text }
+
     fun segment(input: String): Segmentation {
         val n = input.length
         // dp[i] = 前 i 个字母的最优切分（音节数越少越好）
@@ -81,6 +188,34 @@ class PinyinEngine(
             }
         }
         return Segmentation(emptyList(), input)
+    }
+
+    /**
+     * 补全候选降权：已有消耗全部输入的整词/整句候选时，读音比输入更长
+     * 的补全词（如 zheshinizuode 的「这是你做的时」）不许排到前面——
+     * 用户已经打完这句，多出来的字是预测不是输入。打字中途无整词时
+     * 补全照常在前（如 2374 的测试）。
+     */
+    private fun demoteCompletions(
+        pool: Collection<Candidate>,
+        inputLength: Int
+    ): List<Candidate> {
+        val hasExact = pool.any {
+            it.consumed >= inputLength && it.pinyin.length == inputLength
+        }
+        if (!hasExact) return pool.toList()
+        return pool.map {
+            when {
+                // 补全多余字：预测不压整句
+                it.consumed >= inputLength && it.pinyin.length > inputLength ->
+                    it.copy(score = it.score - 7.0)
+                // 分段候选（只消耗前段）：整句/整词在前，分段在后，
+                // 不许单个「这」压过「这是你做的」整句首选
+                it.consumed < inputLength ->
+                    it.copy(score = it.score - 2.2)
+                else -> it
+            }
+        }
     }
 
     /** 生成候选。输入为小写字母（可含 v 表示 ü）。 */
@@ -172,7 +307,8 @@ class PinyinEngine(
             }
         }
 
-        val ranked = pool.values.sortedByDescending { it.score }.take(limit)
+        val ranked = demoteCompletions(pool.values, input.length)
+            .sortedByDescending { it.score }.take(limit)
         // 单音节输入：该音节全部单字都要可达（展开候选里找得到），
         // 常用字已在前列，生僻字按词频排在后面补齐，不被 60 条上限截掉。
         if (input in lexicon.syllables) {
@@ -292,7 +428,7 @@ class PinyinEngine(
                 if (hits.isEmpty()) continue
                 // 多字词取前 3 个同音词、单字取前 2 个，给切分留替代路径
                 val options = hits.filter { it.word.length > 1 }.take(3) +
-                    hits.filter { it.word.length == 1 }.take(2)
+                    hits.filter { it.word.length == 1 }.take(6)
                 for (top in options) {
                     val segScore = if (top.word.length == 1) {
                         Lexicon.score(top.freq) * 0.6 - WORD_PENALTY - 1.0
@@ -310,10 +446,14 @@ class PinyinEngine(
         }
         val out = ArrayList<Candidate>()
         best[n].filter { it.words.size >= 2 }.take(8).forEachIndexed { idx, path ->
-            // 次选切分路径逐条降分，拼凑路径（还自溺类）不进前列
+            // 次选切分路径逐条降分，拼凑路径（还自溺类）不进前列；
+            // 含「是/的/了」等虚词单字的拼凑（如 ceshi 的侧是/测是）再罚，
+            // 有整词时不许压过整词与正常词组。
+            val functionPenalty = path.words.count { it in FUNCTION_SINGLE_CHARS } * 8.0
             out += Candidate(
                 path.words.joinToString(""), n,
-                sentenceScore(path.score, path.words.size) - idx * 1.8, input
+                sentenceScore(path.score, path.words.size) - idx * 1.8 -
+                    functionPenalty, input
             )
         }
         // 首词候选：最长前缀词。只消耗部分输入，排序低于整句/整词候选，
@@ -501,7 +641,8 @@ class PinyinEngine(
                 )
             }
         }
-        val ranked = pool.values.sortedByDescending { it.score }.take(limit)
+        val ranked = demoteCompletions(pool.values, digits.length)
+            .sortedByDescending { it.score }.take(limit)
         // 数字串对应单音节时，该码全部单字可达（生僻字在展开候选后段）
         val singles = lexicon.singleCharsByT9(digits)
         if (singles.isNotEmpty()) {
@@ -620,7 +761,7 @@ class PinyinEngine(
                 val hits = lexicon.byT9(digits.substring(i, i + len))
                 if (hits.isEmpty()) continue
                 val options = hits.filter { it.word.length > 1 }.take(3) +
-                    hits.filter { it.word.length == 1 }.take(2)
+                    hits.filter { it.word.length == 1 }.take(6)
                 for (top in options) {
                     for (path in best[i]) {
                         best[i + len] += Path(
@@ -638,9 +779,13 @@ class PinyinEngine(
         }
         val out = ArrayList<Candidate>()
         best[n].filter { it.words.size >= 2 }.take(8).forEachIndexed { idx, path ->
+            // 虚词单字拼凑罚分与全键一致（23744 的侧是/测是不进前列）
+            val functionPenalty =
+                path.words.count { it.first in FUNCTION_SINGLE_CHARS } * 8.0
             out += Candidate(
                 path.words.joinToString("") { it.first }, n,
-                sentenceScore(path.score, path.words.size) - idx * 2.6,
+                sentenceScore(path.score, path.words.size) - idx * 2.6 -
+                    functionPenalty,
                 path.words.joinToString("") { it.second }
             )
         }
@@ -698,6 +843,10 @@ class PinyinEngine(
         private const val WORD_PENALTY = 14.0
         private const val WORD_LENGTH_BONUS = 2.0
         private const val SENTENCE_BASE = 14.0
+
+        // 整句拼凑里最容易冒头的虚词单字（侧是/测是类），出现即罚分
+        private val FUNCTION_SINGLE_CHARS =
+            setOf("是", "的", "了", "在", "和", "就", "都", "而", "及", "与")
     }
 }
 

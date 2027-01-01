@@ -37,6 +37,7 @@ import android.widget.PopupWindow
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import com.zilo1002.shuxie.MainActivity
@@ -115,6 +116,10 @@ class ShuxieImeService : InputMethodService() {
     private var lockedSyllables: List<String> = emptyList()
     private var nineSeparators: Set<Int> = emptySet()
 
+    // 键盘调节实时预览：打开面板时记原值，取消恢复、松手保存
+    private var adjustOriginal: AdjustLogic.Snapshot? = null
+    private var adjustPreviewArea: LinearLayout? = null
+
     // 组字时需要局部刷新的键（左列音节筛选、1/分词键、全键分词键），
     // 避免每按一键重建整个键盘（卡顿来源）
     private var nineLeftColumn: LinearLayout? = null
@@ -151,7 +156,8 @@ class ShuxieImeService : InputMethodService() {
                     assets.open("lexicon.tsv"),
                     assets.open("boost.tsv"),
                     assets.open("syllables.txt").bufferedReader().readText(),
-                    assets.open("cedict.tsv")
+                    assets.open("cedict.tsv"),
+                    assets.open("unihan.tsv")
                 )
                 lexicon = lex
                 engine = PinyinEngine(lex, store)
@@ -225,14 +231,13 @@ class ShuxieImeService : InputMethodService() {
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).toInt()
 
     /**
-     * 设计系统字体：显式系统无衬线，不跟随设备手写/艺术字体。
-     * [medium] 用 sans-serif-medium（功能键/标题/首选），普通文本 sans-serif。
+     * 设计系统字体：内置 Noto Sans CJK SC 子集（BundledFont）。
+     * 不能只指定系统 sans-serif——主题/手写字体会把 sans-serif 映射成
+     * 艺术字体，实机仍是手写体；内置字体绕开系统映射，必然无衬线。
+     * [medium] 用合成粗体区分功能键/标题/首选。
      */
     private fun TextView.applyFont(medium: Boolean = false): TextView {
-        typeface = Typeface.create(
-            if (medium) Design.FONT_FAMILY_MEDIUM else Design.FONT_FAMILY,
-            Typeface.NORMAL
-        )
+        typeface = BundledFont.get(this@ShuxieImeService, medium)
         return this
     }
 
@@ -520,8 +525,8 @@ class ShuxieImeService : InputMethodService() {
         // 两行式候选栏（搜狗惯例，Lee 要求）：
         // 上行（22dp）：工具箱图标 + 组字拼音（可点选音节段）+ 关闭键盘图标；
         // 下行（40dp）：候选词横滑 + 展开图标。
-        // 拼音显示与用户实际输入一一对应：切分只加分隔符，不自动补全改写；
-        // 九键显示已锁定音节 + 未锁定数字，不拿首选候选读音冒充已输入拼音。
+        // 九键拼音行显示与已打数字串匹配的最佳切分（ce'shi），跟随首选
+        // 候选实时更新、只截到已打位数；已锁定段与未锁定段视觉区分。
         // 无组字时收起候选栏、只显示工具栏一行。
         val bar = DropdownLogic.barState(
             panel.name, candidates.isNotEmpty(), displayComposing().isNotEmpty()
@@ -582,36 +587,59 @@ class ShuxieImeService : InputMethodService() {
                 gravity = Gravity.CENTER_VERTICAL
             }
             val eng = engine
-            // 拼音段只来自用户输入本身的切分，不用候选读音回填
+            // 九键拼音段：与已打数字串匹配的最佳切分（ce'shi），跟随首选
+            // 候选实时更新；已锁定段标记 locked，与未锁定段视觉区分。
+            val nineParts = if (settings.lang == Lang.ZH &&
+                settings.keyboardMode == KeyboardMode.NINE && eng != null
+            ) {
+                eng.t9DisplayParts(
+                    composing, lockedSyllables, candidates, nineSeparators
+                )
+            } else {
+                emptyList()
+            }
             val syllables = when {
+                nineParts.isNotEmpty() -> nineParts.map { it.text }
                 settings.lang != Lang.ZH || eng == null -> listOf(composingText)
-                settings.keyboardMode == KeyboardMode.NINE ->
-                    lockedSyllables + listOf(
-                        T9Filter.remainingDigits(composing, lockedSyllables)
-                    ).filter { it.isNotEmpty() }
                 composing.contains('\'') -> composing.split('\'')
                 else -> {
                     val seg = eng.segment(composing)
                     seg.syllables + listOf(seg.partial).filter { it.isNotEmpty() }
                 }
             }
-            val segments = if (settings.lang == Lang.ZH &&
-                settings.keyboardMode == KeyboardMode.FULL
-            ) {
-                ComposingEdit.segments(composing, syllables)
-            } else {
-                listOf(ComposingEdit.Segment(0, composing.length, composing))
+            val segments = when {
+                nineParts.isNotEmpty() -> {
+                    // 段区间对应数字位，点选后打字替换该段数字
+                    var pos = 0
+                    nineParts.map { part ->
+                        val seg = ComposingEdit.Segment(
+                            pos, pos + part.digitLength, part.text
+                        )
+                        pos += part.digitLength
+                        seg
+                    }
+                }
+                settings.lang == Lang.ZH &&
+                    settings.keyboardMode == KeyboardMode.FULL ->
+                    ComposingEdit.segments(composing, syllables)
+                else ->
+                    listOf(ComposingEdit.Segment(0, composing.length, composing))
             }
             syllables.forEachIndexed { index, syl ->
                 val seg = segments.getOrNull(index)
+                val lockedPart = nineParts.getOrNull(index)?.locked == true
                 val selected = seg != null && editSegment?.start == seg.start &&
                     editSegment?.end == seg.end && segments.size > 1
                 val chip = TextView(this).apply {
                     text = syl
                     textSize = Design.TEXT_PINYIN * settings.fontScale
-                    applyFont(medium = selected)
+                    applyFont(medium = selected || lockedPart)
                     setTextColor(
-                        if (selected) skin().accent else Design.textSecondary(skin())
+                        if (selected || lockedPart) {
+                            skin().accent
+                        } else {
+                            Design.textSecondary(skin())
+                        }
                     )
                     gravity = Gravity.CENTER
                     maxLines = 1
@@ -619,7 +647,11 @@ class ShuxieImeService : InputMethodService() {
                     includeFontPadding = false
                     setPadding(dp(3f), 0, dp(3f), 0)
                     background = pressedBackground(
-                        if (selected) Design.accentSoft(skin()) else skin().bg,
+                        if (selected || lockedPart) {
+                            Design.accentSoft(skin())
+                        } else {
+                            skin().bg
+                        },
                         dp(Design.RADIUS_PILL).toFloat()
                     )
                     isClickable = seg != null && segments.size > 1
@@ -738,11 +770,19 @@ class ShuxieImeService : InputMethodService() {
     private fun displayComposing(): String = when (settings.lang) {
         Lang.ZH -> {
             if (settings.keyboardMode == KeyboardMode.NINE) {
-                // 打什么显示什么：已锁定音节 + 未锁定数字串，
-                // 不拿首选候选读音冒充用户已输入的拼音（预测只进候选）。
-                val rest = T9Filter.remainingDigits(composing, lockedSyllables)
-                (lockedSyllables + listOf(rest).filter { it.isNotEmpty() })
-                    .joinToString("'")
+                // 九键显示拼音切分（23744 -> ce'shi），跟随首选候选读音
+                // 实时更新，只截到已打位数，不显示原始数字串；
+                // 已锁定音节与未锁定段在拼音行视觉区分（见 rebuildCandidates）。
+                val eng = engine
+                if (eng == null) {
+                    val rest = T9Filter.remainingDigits(composing, lockedSyllables)
+                    (lockedSyllables + listOf(rest).filter { it.isNotEmpty() })
+                        .joinToString("'")
+                } else {
+                    eng.t9DisplayPinyin(
+                        composing, lockedSyllables, candidates, nineSeparators
+                    )
+                }
             } else if (composing.contains('\'')) {
                 composing
             } else {
@@ -1607,14 +1647,32 @@ return
 }
 // 组字：全部匹配音节可上下滚动到达（不固定 4 个、不图省事截断），
 // 每项高度为列高的四分之一，滚动与点选不冲突，选中态保持并滚到可见。
+// 音节少于 4 个时（如 23744 只有 ce/a）各项均分填满列高，
+// 不许下方大片空白像坏了一样。
 val options = eng.t9SyllableOptions(composing, lockedSyllables)
 val topSyllables = candidates.firstOrNull()?.pinyin
 ?.let { eng.segment(it).syllables } ?: emptyList()
 val current = topSyllables.getOrNull(lockedSyllables.size)
 ?: lockedSyllables.lastOrNull()
-val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+val totalItems = options.size + if (lockedSyllables.isNotEmpty()) 1 else 0
+val fillColumn = totalItems in 1..4
+val scroll = ScrollView(this).apply {
+isVerticalScrollBarEnabled = false
+isFillViewport = true
+}
 val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-val itemHeight = (keyHeight(3) + dp(KeyboardGeometry.GAP_DP)) / 4
+// 等高：列高扣掉每项上下边距后四等分，滚动时不压扁、不挤叠
+val itemHeight = (keyHeight(3) + dp(KeyboardGeometry.GAP_DP) - dp(20f)) / 4
+fun itemParams(): LinearLayout.LayoutParams =
+if (fillColumn) {
+LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+} else {
+LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, itemHeight
+).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+}
 var selectedIndex = -1
 var index = 0
 if (lockedSyllables.isNotEmpty()) {
@@ -1624,9 +1682,7 @@ feedback()
 lockedSyllables = emptyList()
 updateComposing()
 },
-LinearLayout.LayoutParams(
-ViewGroup.LayoutParams.MATCH_PARENT, itemHeight
-).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+itemParams()
 )
 index++
 }
@@ -1639,18 +1695,23 @@ feedback()
 lockedSyllables = T9Filter.toggleLock(lockedSyllables, syl)
 updateComposing()
 },
-LinearLayout.LayoutParams(
-ViewGroup.LayoutParams.MATCH_PARENT, itemHeight
-).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+itemParams()
 )
 index++
 }
+if (fillColumn) {
+// 填满列高：不用滚动容器，权重均分（与无组字标点列同一几何）
+container.addView(inner, LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+))
+} else {
 scroll.addView(inner)
 container.addView(scroll, LinearLayout.LayoutParams(
 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
 ))
 if (selectedIndex > 3) {
 scroll.post { scroll.scrollTo(0, (selectedIndex - 3) * itemHeight) }
+}
 }
 }
 
@@ -1844,7 +1905,12 @@ panelTitle(area, "工具箱")
 // 项目顺序由 DropdownLogic.TOOLBOX_LABELS 定（更多设置在最后），
 // 动态状态（抬高数值/单手/夜间/繁体/皮肤名）拼在标签后面显示。
 val actions = mapOf<String, Pair<String, () -> Unit>>(
-"键盘调节" to ("键盘调节" to { panel = Panel.ADJUST; rebuildKeyboard()}),
+"键盘调节" to ("键盘调节" to {
+adjustOriginal = AdjustLogic.Snapshot(
+settings.keyHeightScale, settings.fontScale, settings.raiseDp
+)
+panel = Panel.ADJUST; rebuildKeyboard()
+}),
 "抬高" to ("抬高 ${settings.raiseDp}" to {
 settings.raiseDp = when (settings.raiseDp) {
 0 -> 14; 14 -> 28; 28 -> 42; else -> 0
@@ -1887,41 +1953,167 @@ actions[label]?.let { (text, action) ->
 gridButtons(area, items, columns = 4, heightDp = 64f)
 }
 
+/**
+ * 键盘调节（实时预览）：上方三条滑杆（高度/字体/抬高），下方就是真键盘。
+ * 拖动滑杆键盘高度与字号立即变化、抬高立即顶起，不点确定才生效；
+ * 松手保存，取消恢复打开面板时的原值，完成保留当前值。
+ * 面板不遮挡预览——滑杆区紧凑，键盘完整露在下方。
+ */
 private fun buildAdjustPanel(area: LinearLayout) {
-panelTitle(area, "键盘调节")
-val items = listOf<Pair<String, () -> Unit>>(
-"高度 −" to {
-settings.keyHeightScale =
-(settings.keyHeightScale - 0.1f).coerceAtLeast(0.7f)
-store.saveSettings(settings); rebuildAll()
-},
-"高度 +" to {
-settings.keyHeightScale =
-(settings.keyHeightScale + 0.1f).coerceAtMost(1.5f)
-store.saveSettings(settings); rebuildAll()
-},
-"字体 −" to {
-settings.fontScale = (settings.fontScale - 0.1f).coerceAtLeast(0.8f)
-store.saveSettings(settings); rebuildAll()
-},
-"字体 +" to {
-settings.fontScale = (settings.fontScale + 0.1f).coerceAtMost(1.4f)
-store.saveSettings(settings); rebuildAll()
-},
-"抬高 −" to {
-settings.raiseDp = (settings.raiseDp - 7).coerceAtLeast(0)
-store.saveSettings(settings); rebuildAll()
-},
-"抬高 +" to {
-settings.raiseDp = (settings.raiseDp + 7).coerceAtMost(56)
-store.saveSettings(settings); rebuildAll()
-},
-"恢复默认" to {
-settings.keyHeightScale = 1f; settings.fontScale = 1f; settings.raiseDp = 0
-store.saveSettings(settings); rebuildAll()
-}
+if (adjustOriginal == null) {
+adjustOriginal = AdjustLogic.Snapshot(
+settings.keyHeightScale, settings.fontScale, settings.raiseDp
 )
-gridButtons(area, items, columns = 4)
+}
+// 标题行：取消 / 键盘调节 / 完成
+val titleRow = LinearLayout(this).apply {
+orientation = LinearLayout.HORIZONTAL
+gravity = Gravity.CENTER_VERTICAL
+}
+fun titleButton(label: String, action: () -> Unit): TextView =
+TextView(this).apply {
+text = label
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = true)
+setTextColor(skin().accent)
+gravity = Gravity.CENTER
+setPadding(dp(14f), dp(10f), dp(14f), dp(6f))
+isClickable = true
+contentDescription = label
+setOnClickListener { feedback(); action() }
+}
+titleRow.addView(titleButton("取消") {
+adjustOriginal?.let {
+settings.keyHeightScale = it.keyHeightScale
+settings.fontScale = it.fontScale
+settings.raiseDp = it.raiseDp
+}
+adjustOriginal = null
+store.saveSettings(settings)
+panel = Panel.NONE
+rebuildAll()
+})
+titleRow.addView(TextView(this).apply {
+text = "键盘调节"
+textSize = Design.TEXT_PANEL_TITLE * settings.fontScale
+applyFont(medium = true)
+setTextColor(skin().candidateText)
+gravity = Gravity.CENTER
+setPadding(dp(8f), dp(10f), dp(8f), dp(6f))
+}, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+titleRow.addView(titleButton("完成") {
+adjustOriginal = null
+store.saveSettings(settings)
+panel = Panel.NONE
+rebuildAll()
+})
+area.addView(titleRow, matchWrap())
+
+fun sliderRow(
+label: String,
+max: Int,
+progress: Int,
+valueText: () -> String,
+onChange: (Int) -> Unit
+) {
+val row = LinearLayout(this).apply {
+orientation = LinearLayout.HORIZONTAL
+gravity = Gravity.CENTER_VERTICAL
+setPadding(dp(14f), dp(2f), dp(14f), dp(2f))
+}
+row.addView(TextView(this).apply {
+text = label
+textSize = Design.TEXT_PANEL_ITEM * settings.fontScale
+applyFont(medium = true)
+setTextColor(skin().candidateText)
+gravity = Gravity.CENTER_VERTICAL
+}, LinearLayout.LayoutParams(dp(44f), ViewGroup.LayoutParams.WRAP_CONTENT))
+val valueLabel = TextView(this).apply {
+text = valueText()
+textSize = Design.TEXT_PANEL_SMALL * settings.fontScale
+applyFont()
+setTextColor(Design.textSecondary(skin()))
+gravity = Gravity.CENTER
+}
+val seek = SeekBar(this).apply {
+this.max = max
+this.progress = progress
+contentDescription = "${label}调节滑杆"
+setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+override fun onProgressChanged(
+seekBar: SeekBar?, value: Int, fromUser: Boolean
+) {
+if (!fromUser) return
+onChange(value)
+valueLabel.text = valueText()
+refreshAdjustPreview()
+}
+override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+override fun onStopTrackingTouch(seekBar: SeekBar?) {
+// 松手保存：拖动中只预览不落盘
+store.saveSettings(settings)
+}
+})
+}
+row.addView(seek, LinearLayout.LayoutParams(
+0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+))
+row.addView(valueLabel, LinearLayout.LayoutParams(
+dp(52f), ViewGroup.LayoutParams.WRAP_CONTENT
+))
+area.addView(row, matchWrap())
+}
+
+sliderRow(
+"高度", AdjustLogic.HEIGHT_STEPS,
+AdjustLogic.heightProgress(settings.keyHeightScale),
+{ "%.0f%%".format(settings.keyHeightScale * 100) }
+) { settings.keyHeightScale = AdjustLogic.heightFromProgress(it) }
+sliderRow(
+"字体", AdjustLogic.FONT_STEPS,
+AdjustLogic.fontProgress(settings.fontScale),
+{ "%.0f%%".format(settings.fontScale * 100) }
+) { settings.fontScale = AdjustLogic.fontFromProgress(it) }
+sliderRow(
+"抬高", AdjustLogic.RAISE_MAX,
+AdjustLogic.raiseProgress(settings.raiseDp),
+{ "${settings.raiseDp}dp" }
+) { settings.raiseDp = AdjustLogic.raiseFromProgress(it) }
+
+val resetRow = LinearLayout(this).apply {
+orientation = LinearLayout.HORIZONTAL
+gravity = Gravity.CENTER
+}
+resetRow.addView(titleButton("恢复默认") {
+settings.keyHeightScale = 1f
+settings.fontScale = 1f
+settings.raiseDp = 0
+store.saveSettings(settings)
+rebuildKeyboard()
+rebuildCandidates()
+})
+area.addView(resetRow, matchWrap())
+
+// 实时预览：下方就是当前真键盘（可直接试打），滑杆拖动立即重建预览
+val preview = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+adjustPreviewArea = preview
+area.addView(preview, matchWrap())
+buildKeys(preview)
+}
+
+/** 调节滑杆拖动时只刷新预览键盘与抬高边距，不重建面板（滑杆不跳）。 */
+private fun refreshAdjustPreview() {
+root?.setPadding(
+dp(Design.PAD_BAR_H), dp(2f), dp(Design.PAD_BAR_H),
+dp(6f) + dp(settings.raiseDp.toFloat())
+)
+val preview = adjustPreviewArea ?: return
+nineLeftColumn = null
+nineOneKey = null
+fullShiftKey = null
+preview.removeAllViews()
+buildKeys(preview)
+rebuildCandidates()
 }
 
 private fun buildMorePanel(area: LinearLayout) {
@@ -2516,21 +2708,46 @@ val items = listOf<Pair<String, () -> Unit>>(
 gridButtons(area, items, columns = 2, heightDp = 56f)
 }
 
+/**
+ * 候选展开面板：整齐替换键盘区（不与键盘/候选栏重叠），
+ * 候选按词长打包成行（长词占宽格、短词占窄格），单行不叠字，
+ * 高度与键盘区对齐，收起入口在标题行与候选栏展开图标两处。
+ */
 private fun buildCandidatesPanel(area: LinearLayout) {
 panelTitle(area, "全部候选（长按置顶/降权/删词）")
-val scroll = ScrollView(this)
-val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL}
-candidates.chunked(5).forEachIndexed { rowIndex, chunk ->
-val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
-chunk.forEachIndexed { colIndex, cand ->
-val isFirst = rowIndex == 0 && colIndex == 0
+val scroll = ScrollView(this).apply { isFillViewport = true }
+val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+// 按显示宽度打包：每行容量 10 单位，候选占 max(2, 字数+1) 单位
+val rows = ArrayList<List<Pair<Int, Candidate>>>()
+var currentRow = ArrayList<Pair<Int, Candidate>>()
+var used = 0
+candidates.forEachIndexed { index, cand ->
+val units = maxOf(2, cand.word.length + 1).coerceAtMost(10)
+if (used + units > 10 && currentRow.isNotEmpty()) {
+rows += currentRow
+currentRow = ArrayList()
+used = 0
+}
+currentRow += index to cand
+used += units
+}
+if (currentRow.isNotEmpty()) rows += currentRow
+for (rowItems in rows) {
+val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+for ((index, cand) in rowItems) {
+val isFirst = index == 0
+val units = maxOf(2, cand.word.length + 1).coerceAtMost(10)
 row.addView(TextView(this).apply {
 text = cand.word
 textSize = Design.TEXT_CANDIDATE * settings.fontScale
 applyFont(medium = isFirst)
 setTextColor(if (isFirst) skin().accent else skin().candidateText)
 gravity = Gravity.CENTER
+maxLines = 1
+setSingleLine(true)
+ellipsize = android.text.TextUtils.TruncateAt.END
 includeFontPadding = false
+setPadding(dp(4f), 0, dp(4f), 0)
 background = GradientDrawable().apply {
 cornerRadius = dp(Design.RADIUS_CARD).toFloat()
 setColor(if (isFirst) Design.accentSoft(skin()) else skin().keyBg)
@@ -2538,21 +2755,28 @@ setStroke(dp(1f), Design.hairline(skin()))
 }
 isClickable = true
 contentDescription = "候选 ${cand.word}"
-setOnClickListener { pickCandidate(cand)}
-setOnLongClickListener { candidateMenu(cand); true}
-val lp = LinearLayout.LayoutParams(0, dp(52f), 1f)
-lp.setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
-layoutParams = lp
+setOnClickListener { pickCandidate(cand) }
+setOnLongClickListener { candidateMenu(cand); true }
+}, LinearLayout.LayoutParams(0, dp(52f), units.toFloat()).apply {
+setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
 })
 }
-repeat(5 - chunk.size) {
-row.addView(View(this), LinearLayout.LayoutParams(0, dp(52f), 1f))
+val rowUsed = rowItems.sumOf {
+maxOf(2, it.second.word.length + 1).coerceAtMost(10)
+}
+if (rowUsed < 10) {
+row.addView(View(this), LinearLayout.LayoutParams(
+0, dp(52f), (10 - rowUsed).toFloat()
+))
 }
 container.addView(row, matchWrap())
 }
-scroll.addView(container)
+scroll.addView(container, ViewGroup.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+))
+// 面板高度与键盘区对齐（4 行键高），替换键盘不重叠、不跳动
 area.addView(scroll, LinearLayout.LayoutParams(
-ViewGroup.LayoutParams.MATCH_PARENT, dp(232f)
+ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(4) + dp(10f)
 ))
 }
 

@@ -13,6 +13,8 @@
 | `app/src/main/assets/s2t.txt` | 简体→繁体字级映射 | [OpenCC](https://github.com/BYVoid/OpenCC) STCharacters | Apache-2.0 |
 | 表情数据（代码内 `EmojiData.kt`） | 表情/颜文字 | Unicode 表情字符本身（系统字体渲染）+ 本项目整理分类 | Apache-2.0（字符本身无图片授权问题） |
 | 日语转换词典（代码内） | 假名→汉字常用词 | 本项目手工整理 | Apache-2.0 |
+| `app/src/main/font/shuxie-sans.otf.b64`（构建解码为 assets/shuxie-sans.otf） | 内置无衬线字体子集（界面/键帽/候选，绕开主题手写字体对 sans-serif 的映射） | [Noto Sans CJK SC](https://github.com/notofonts/noto-cjk) Regular 子集（拉丁/德文/假名/谚文字母/界面字/词库常用词汉字） | SIL OFL 1.1（全文见 `docs/fonts/OFL-1.1.txt`；字体单独遵循 OFL，不随代码 Apache-2.0） |
+| `app/src/main/assets/unihan.tsv` | 单字读音补充（生僻字按拼音可打，词频 1 排序靠后） | [Unicode Unihan 数据库](https://www.unicode.org/charts/unihan.html) Unihan_Readings.txt（Unicode 15.1）kMandarin + kHanyuPinyin 并集，经 `tools/build_unihan_data.py` 生成；单字覆盖 20925 → 41444 | Unicode 许可（Unicode License Agreement；数据 © Unicode, Inc.） |
 
 ## 为什么不接《新华字典 / 新华大词典 / 现代汉语词典》
 

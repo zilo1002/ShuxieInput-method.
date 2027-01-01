@@ -7,8 +7,8 @@ package com.zilo1002.shuxie.ime
  * 颜色派生、圆角、间距与字号层级，不再各写各的。
  *
  * 原则：
- * - 字体只用系统无衬线（sans-serif / sans-serif-medium），
- *   不跟随设备手写/艺术字体——键帽与候选要整齐、现代、辨识度高。
+ * - 字体用内置 Noto Sans CJK SC 子集（BundledFont），不跟随设备
+ *   手写/艺术字体——系统 sans-serif 会被主题字体映射，指定了也没用。
  * - 强调克制：首选/选中态用「强调色文字 + 浅色底」，不用整块饱和色底白字。
  * - 键帽与背景有明确但柔和的对比：键帽带 1dp 发丝描边，
  *   功能键比字母键深一档，层级一眼分清。
@@ -18,9 +18,10 @@ package com.zilo1002.shuxie.ime
  */
 object Design {
 
-    // ---- 字体（系统无衬线，显式指定，不被设备主题字体带偏） ----
+    // ---- 字体（内置子集见 BundledFont；以下仅作加载失败回退） ----
     const val FONT_FAMILY = "sans-serif"
     const val FONT_FAMILY_MEDIUM = "sans-serif-medium"
+    const val FONT_ASSET = "shuxie-sans.otf"
 
     // ---- 圆角（dp） ----
     const val RADIUS_KEY = 9f        // 键帽
@@ -57,12 +58,12 @@ object Design {
     /** 候选左右内边距（dp）：紧凑，保证一行看得到 4–6 个候选。 */
     const val CANDIDATE_PAD_H = 8f
 
-    /** 按长度给九键左列音节字号：长音节（zhang/chuang）不截断、不挤满列宽。 */
-    fun syllableTextSize(syllable: String): Float = when {
-        syllable.length <= 2 -> 15f
-        syllable.length <= 4 -> 13.5f
-        else -> 12f
-    }
+    /**
+     * 九键左列音节字号：统一 14sp，不许忽大忽小（实机反馈）；
+     * 只有 6 字母长音节（zhuang/chuang）才降一档防截断。
+     */
+    fun syllableTextSize(syllable: String): Float =
+        if (syllable.length >= 6) 12.5f else 14f
 
     // ---- 颜色派生（纯 ARGB 运算） ----
 
