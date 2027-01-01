@@ -14,7 +14,11 @@ object Shuangpin {
         "aa" to "a", "ee" to "e", "oo" to "o",
         "ai" to "ai", "ei" to "ei", "an" to "an", "en" to "en",
         "er" to "er", "ou" to "ou", "ao" to "ao",
-        "ah" to "ang", "eg" to "eng"
+        "ah" to "ang", "eg" to "eng",
+        // 无声母单字/特殊音节补两键：这两个码在小鹤里不表 mian/niao
+        // （对应音节不存在），hm/hn 也空着，正好补 m/n/hm/hng。
+        // ng 与 neng 同码冲突，保留给常用字 neng（真机需知悉的固有限制）。
+        "mm" to "m", "nn" to "n", "hm" to "hm", "hn" to "hng"
     )
 
     private val ZERO_ENCODE = ZERO_PAIRS.entries.associate { it.value to it.key }
@@ -78,13 +82,14 @@ object Shuangpin {
     private fun decodePair(k1: Char, k2: Char): String {
         ZERO_PAIRS["$k1$k2"]?.let { return it }
         val init = initialOf(k1)
+        val ctx = contextFinal(init, k2)
         val set = syllables
-        val fin = if (set.isNotEmpty()) {
-            finalCandidates(k2).firstOrNull { (init + it) in set }
-                ?: contextFinal(init, k2)
-        } else {
-            contextFinal(init, k2)
-        }
+        // 先按声母定多音韵母（小鹤通行规则），定不下来再用合法音节表兜底：
+        // 旧逻辑「表里第一个能成音节的」会让 luo（l+o 码）被 lo 截胡打不出，
+        // 罗/洛/落都受影响。ctx 先查合法性，ctx 不成音节才用备选韵母兜底
+        // （如 lv：l+v 的 ctx 是 ui，但 lui 不成音节、lv 成）。
+        val fin = if (set.isEmpty() || (init + ctx) in set) ctx
+        else finalCandidates(k2).firstOrNull { (init + it) in set } ?: ctx
         return init + fin
     }
 

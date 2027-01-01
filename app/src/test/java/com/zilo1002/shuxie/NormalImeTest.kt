@@ -75,6 +75,17 @@ class NormalImeTest {
     }
 
     @Test
+    fun t9SyllableOptionsOrderStableWhileTyping() {
+        // 打字途中顺序恒定：数字变长后新音节会加入，但两边共有的音节
+        // 相对顺序绝不互换（实机反馈乱跳）
+        val one = engine.t9SyllableOptions("6")
+        val two = engine.t9SyllableOptions("64")
+        val three = engine.t9SyllableOptions("644")
+        assertEquals(two.filter { it in one }, one.filter { it in two })
+        assertEquals(three.filter { it in two }, two.filter { it in three })
+    }
+
+    @Test
     fun t9LockSyllableFiltersCandidates() {
         // 64 锁定 ni：候选只剩 ni 开头，「迷」(mi) 被过滤
         val locked = engine.t9Candidates("64", lockedSyllables = listOf("ni"))

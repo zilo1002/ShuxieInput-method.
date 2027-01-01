@@ -34,4 +34,23 @@ object KeyboardGeometry {
     /** 跨 [rows] 行的键高：行键高之和 + 行间间距（不含外边距）。 */
     fun keyHeightDp(rows: Int, scale: Float = 1.0f): Float =
         KEY_HEIGHT_DP * scale * rows + GAP_DP * (rows - 1)
+
+    /**
+     * 九键总高（占用高度）：4 行键（3 行数字键 + 1 行底键），
+     * 每行键高 KEY_HEIGHT_DP*scale + 上下边距 GAP_DP。
+     * 切到符号/英文/全键时总高恒等于它，键盘不跳高（实机反馈）。
+     */
+    fun nineTotalDp(scale: Float = 1.0f): Float =
+        (KEY_HEIGHT_DP * scale + GAP_DP) * 4
+
+    /** 符号页分类签行占用高度：36dp 键高 + 上下各 2dp 边距。 */
+    const val SYMBOL_TABS_DP: Float = 40f
+
+    /**
+     * 符号网格滚动区高度：九键总高扣掉页签行与底行（一行键）后的余量，
+     * 保证符号页总高与九键一致（高度缩放对各键盘统一作用）。
+     */
+    fun symbolGridHeightDp(scale: Float): Float =
+        (nineTotalDp(scale) - SYMBOL_TABS_DP - (KEY_HEIGHT_DP * scale + GAP_DP))
+            .coerceAtLeast(KEY_HEIGHT_DP * scale)
 }

@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.3 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.4 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -52,7 +52,7 @@
 - 人名、口语、专业词的词库与排序策略（第一版重点验收项）
 - 导入搜狗个人词库与常用短语（文本格式导入）
 - 组合态生命周期明确：失焦、切语言、切后台时草稿不丢字、不重复上屏
-- 光标手势（空格键滑动）、数字行、长按输入符号、中文标点
+- 光标手势（空格键滑动）、长按字母键出数字、长按输入符号、中文标点；成对符号打左半边自动补右半边
 
 **多语言切换（基础版）**
 
@@ -92,7 +92,7 @@
 
 ### 第一版明确不做（进路线图）
 
-双拼、笔画、五笔、手写（半屏/全屏）、滑行与上滑输入、快捷翻译、悬浮键盘、游戏键盘、机械键盘、语音输入、法语/西班牙语、繁体注音与粤语方案、语言包下载体系、RTL 语言、多设备同步。
+双拼/笔画/五笔/手写（半屏/全屏）已于 0.1.2.3 实现（小鹤双拼、86 版五笔等，覆盖与限制见版本历史）；滑行与上滑输入、快捷翻译、悬浮键盘、游戏键盘、机械键盘、语音输入、法语/西班牙语、繁体注音与粤语方案、语言包下载体系、RTL 语言、多设备同步。
 
 ## 🗺 后续路线图
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.3 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.4 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.3）：
+按实际代码核实（0.1.2.4）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -187,7 +187,18 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.3 的下一版是 0.1.2.4）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.4 的下一版是 0.1.2.5）。
+
+### [0.1.2.4] — 2027-01-02
+
+- 修复（真机复测反馈逐项核）：手写选字后本就清板，但切走再回来、空格/回车后笔迹残留——现选字上屏、切走切回新输入框、空格、回车都自动清空书写板（多笔连写中途不清空），手写板上「⌫」先清没选的笔迹、清完再退宿主文字，手动「清空」保留
+- 修复：双拼 luo 型音节打不出（罗/洛/落等）——解码旧逻辑按合法音节表第一个能成的韵母选，l+o 被 lo 截胡。改为先按声母定多音韵母（小鹤规则）、定不下来才用音节表兜底；另补 mm→m、nn→n、hm、hn 两键码。ng 与 neng 同码冲突，保留给 neng（固有限制）
+- 修复：五笔打到一半（如 gg 等「一」全码 ggll）候选按编码字母序排、常用字沉底——前缀补全改为按词表频率序。码表本身经上游 Rime wubi86 与多份独立数据集逐项核对无误（的 rqy、中 khk、国 lgyi、我 trnt、们 wun、来 goi、中国 khlg 等标准 86 码；不是教程里流传的 rqyg/qntv 等口诀码）
+- 修复：笔画键盘——新增「通配」键（任意一笔）。笔画序仍由字形中位线几何分类生成、个别字有判错，查询改为频率加权模糊排序：常用字错一两笔也能排到生僻精确匹配前面，不再错一笔就找不见
+- 修复：九键打字时左侧拼音列乱跳——音节排序去掉「恰好用完数字置顶」这类随输入长度变化的规则，只按音节长度、词频、字母序排，相对顺序恒定（变长只过滤不改序）；左列滚动位置在续打重建时原样恢复，锁定音节变化时才按当前音节滚动
+- 修复：切换符号/英文/九键/全键时键盘跳高——全键去掉单独数字行（数字改长按字母键，「符」键长按开数字键盘页），符号页改为整类可滚动网格（去掉分页条），三者总高与九键完全一致，高度缩放统一作用；笔画（3 行）与手写按各自设计高度不变
+- 新增：成对符号自动补全——打（「《【〈〔〖『【"' 等左半边自动补上右半边、光标居中，再打右半边跳过不重复，空对子中间退格一次删一对；ASCII 直引号在字母数字相邻时不补（don't 照常）。覆盖符号面板现有成对符号
+- 说明：debug 测试构建，未经真机验证；五笔约 9 万条非全量码表、双拼仅小鹤一方案、笔画只覆盖表内约 4000 字、手写约 1500 字模板（其余限制同 0.1.2.3）
 
 ### [0.1.2.3] — 2027-01-02
 
@@ -372,7 +383,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.3 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.4 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -420,7 +431,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.3 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.4 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -440,7 +451,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.3):
+Verified against the actual code (0.1.2.4):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -495,7 +506,18 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.3 is 0.1.2.4).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.4 is 0.1.2.5).
+
+### [0.1.2.4] — 2027-01-02
+
+- Fixed (item by item from on-device feedback): handwriting already cleared after picking a character, but strokes survived leaving and returning, and after Space/Enter — the pad now also auto-clears on a new input field and after Space/Enter (never mid multi-stroke character); on the handwriting pad ⌫ first clears unpicked strokes, then deletes host text; the manual Clear key stays
+- Fixed: Shuangpin syllables like luo (罗/洛/落） were untypable — decoding picked the first table-valid final, so l+o was stolen by lo. Decoding now decides multi-candidate finals by initial first (Xiaohe rule) and only falls back to the syllable table; mm/nn/hm/hn zero-initial codes added. ng and neng share one code; it stays with neng (inherent limit)
+- Fixed: mid-code Wubi completions (e.g. gg on the way to 一 ggll) were ordered by code alphabetically, burying common characters — prefix completions now follow table (frequency) order. The table itself was verified entry-by-entry against upstream Rime wubi86 and several independent datasets （的 rqy, 中 khk, 国 lgyi, 我 trnt, 们 wun, 来 goi, 中国 khlg are the standard 86 codes; tutorial mnemonic codes like rqyg/qntv are not)
+- Fixed: Stroke keyboard gains a real wildcard key (any stroke). Stroke sequences still come from geometric classification of character medians and can still be wrong for individual characters, so lookup is now frequency-weighted fuzzy ranking — a common character with one or two stroke errors ranks ahead of obscure exact matches instead of vanishing from the candidate list
+- Fixed: the nine-key left syllable column jumped around while typing — syllable ordering no longer depends on how many digits are typed (length, then frequency, then alphabetical; relative order never changes, longer input only filters), and the column's scroll position is preserved across rebuilds within the same lock state
+- Fixed: switching to Symbols/English/nine-key/full-key changed the keyboard height — full keyboards drop their separate number row (digits move to letter long-press; long-press 符 opens the numeric page), and the symbol page becomes one scrollable grid for the whole category (pager removed). All three now match the nine-key height exactly at every height scale; Stroke (3 rows) and handwriting keep their designed heights
+- Added: paired-symbol auto-completion — typing a left bracket/quote/book-title mark inserts its partner with the cursor in the middle, typing the right half skips over it instead of duplicating, and backspacing inside an empty pair deletes both. ASCII straight quotes don't pair next to letters/digits (don't stays intact). Covers every paired symbol in the symbol panel
+- Note: debug test build, not yet verified on a real device. Limits unchanged from 0.1.2.3: Wubi ~90k entries not a full rare-character table, Shuangpin is the Xiaohe scheme only, Stroke covers ~4,000 characters, handwriting ~1,500 templates
 
 ### [0.1.2.3] — 2027-01-02
 

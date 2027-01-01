@@ -57,5 +57,5 @@ Apache-2.0 开源仓库属于侵权，因此不接入。
   （https://github.com/skishore/makemeahanzi）图形数据的中位线生成；图形数据
   源自 Arphic PL KaitiM GB / PL UKai 字体（https://ftp.gnu.org/non-gnu/chinese-fonts-truetype/），
   遵循 Arphic Public License。笔画序为按中位线几何自动分类的五类笔画
-  （横竖撇捺折），个别笔画可能判错，由查询模糊排序兜底；手写模板只含
-  词库频率最高的约 1500 个单字。
+  （横竖撇捺折），个别笔画可能判错，由查询端频率加权模糊排序与通配位
+  兜底（0.1.2.4 起）；手写模板只含词库频率最高的约 1500 个单字。

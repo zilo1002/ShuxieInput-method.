@@ -68,6 +68,31 @@ class NewKeyboardsTest {
     }
 
     @Test
+    fun shuangpinLuoAndZeroSyllables() {
+        // luo 旧解码被 lo 截胡（罗/洛/落/lo 型音节打不出），改声母定韵母优先
+        Shuangpin.syllables = syllableSet + setOf(
+            "lo", "luo", "tuo", "duo", "suo", "huo", "ruo", "zuo", "cuo",
+            "shuo", "zhuo", "chuo", "m", "n", "hm", "hng"
+        )
+        assertEquals("luo", Shuangpin.convert("lo"))
+        assertEquals("tuo", Shuangpin.convert("to"))
+        assertEquals("shuo", Shuangpin.convert("uo"))
+        assertEquals("huo", Shuangpin.convert("ho"))
+        assertEquals("bo", Shuangpin.convert("bo"))
+        // 空声母单字/特殊音节两键补齐（mm/nn/hm/hn 在小鹤里不表 mian/niao/hian/hiao）
+        assertEquals("m", Shuangpin.convert("mm"))
+        assertEquals("n", Shuangpin.convert("nn"))
+        assertEquals("hm", Shuangpin.convert("hm"))
+        assertEquals("hng", Shuangpin.convert("hn"))
+        for (s in listOf(
+            "luo", "tuo", "duo", "suo", "huo", "ruo", "zuo", "cuo",
+            "shuo", "zhuo", "chuo", "m", "n", "hm", "hng"
+        )) {
+            assertEquals("roundtrip $s", s, Shuangpin.convert(Shuangpin.encode(s)))
+        }
+    }
+
+    @Test
     fun strokeQueryRanksExactFirst() {
         StrokeDict.bindForTest(
             listOf(
@@ -86,6 +111,35 @@ class NewKeyboardsTest {
         assertTrue(StrokeDict.query("").isEmpty())
         // 第一笔判错也应靠后但仍在候选里（模糊兜底）
         assertTrue(StrokeDict.query("24").contains("人"))
+        // 通配键 0：任意一笔都能命中（30 -> 34 的人）
+        assertTrue(StrokeDict.query("30").contains("人"))
+        assertEquals("人", StrokeDict.query("30").first())
+        assertTrue(StrokeDict.query("0").contains("一"))
+    }
+
+    @Test
+    fun wubiCompletionFollowsTableOrder() {
+        WubiDict.bind(
+            listOf(
+                WubiDict.Entry("ggll", "一"),
+                WubiDict.Entry("gggg", "五"),
+                WubiDict.Entry("g", "一")
+            )
+        )
+        // 打到 gg（一的全码 ggll 中途）：补全按词表频率序，「一」在「五」前；
+        // 旧逻辑按编码字母序会把五（gggg）排到一（ggll）前面。
+        assertEquals("一", WubiDict.query("gg").first())
+        // 极点/Rime 86 版标准码向量：的 rqy、中 khk
+        WubiDict.bind(
+            listOf(
+                WubiDict.Entry("rqy", "的"),
+                WubiDict.Entry("khk", "中"),
+                WubiDict.Entry("khlg", "中国")
+            )
+        )
+        assertEquals("的", WubiDict.query("rqy").first())
+        assertEquals("中", WubiDict.query("khk").first())
+        assertTrue(WubiDict.query("kh").contains("中国"))
     }
 
     @Test

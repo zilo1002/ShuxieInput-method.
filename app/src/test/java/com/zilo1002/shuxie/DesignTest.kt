@@ -84,6 +84,23 @@ class DesignTest {
     }
 
     @Test
+    fun allKeyboardHeightsMatchNine() {
+        // 切符号/英文/九键/全键总高恒等于九键（实机反馈切换跳高）
+        for (scale in listOf(0.7f, 1.0f, 1.24f, 1.5f)) {
+            val nine = KeyboardGeometry.nineTotalDp(scale)
+            // 全键 = 3 行字母 + 1 行底行
+            val full = (KeyboardGeometry.KEY_HEIGHT_DP * scale + KeyboardGeometry.GAP_DP) * 4
+            assertEquals("scale=$scale 全键高应等于九键", nine, full, 0.001f)
+            // 符号页 = 页签行 + 网格滚动区 + 底行
+            val symbolTotal = KeyboardGeometry.SYMBOL_TABS_DP +
+                KeyboardGeometry.symbolGridHeightDp(scale) +
+                (KeyboardGeometry.KEY_HEIGHT_DP * scale + KeyboardGeometry.GAP_DP)
+            assertEquals("scale=$scale 符号页高应等于九键", nine, symbolTotal, 0.001f)
+            assertTrue("scale=$scale 符号网格区应至少一键高", KeyboardGeometry.symbolGridHeightDp(scale) >= KeyboardGeometry.KEY_HEIGHT_DP * scale)
+        }
+    }
+
+    @Test
     fun accentSoftIsBetweenBgAndAccent() {
         for (skin in Skins.ALL) {
             val soft = Design.accentSoft(skin)

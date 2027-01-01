@@ -148,6 +148,11 @@ class ShuxieImeService : InputMethodService() {
     // 组字时需要局部刷新的键（左列音节筛选、1/分词键、全键分词键），
     // 避免每按一键重建整个键盘（卡顿来源）
     private var nineLeftColumn: LinearLayout? = null
+    // 左列滚动记忆：同一锁定状态内打字重建不跳滚动位置（实机反馈乱跳）
+    private var nineLeftLockCount: Int = -1
+    // 当前手写板的引用：选字/切走/切回/空格回车后统一清笔迹
+    private var handwritingPad: HandwritingPad? = null
+    private var handwritingStripRow: LinearLayout? = null
     private var nineOneKey: View? = null
     private var fullShiftKey: View? = null
     private var bubblePopup: PopupWindow? = null
@@ -244,6 +249,8 @@ class ShuxieImeService : InputMethodService() {
             }
         }
         clearComposing(commit = false)
+        // 手写板视图在会话间复用：上次没写完/没选的笔迹回来先清掉
+        clearHandwritingPad()
         panel = Panel.NONE
         symbolsPage = false
         numericPage = false
@@ -1029,8 +1036,45 @@ class ShuxieImeService : InputMethodService() {
         } else text
 
     private fun commitText(text: String) {
+        // 成对符号自动补全（单字路径，覆盖符号键/长按变体/九键标点列）：
+        // 左半边连右半边上屏、光标居中；右半边且光标后正是它时只跳过不重复。
+        if (text.length == 1) {
+            val ch = text[0]
+            val conn = ic()
+            if (conn != null) {
+                val before = conn.getTextBeforeCursor(1, 0)?.toString()?.lastOrNull()
+                val after = conn.getTextAfterCursor(1, 0)?.toString()?.firstOrNull()
+                when (PairSymbols.decide(ch, before, after)) {
+                    PairSymbols.Decision.INSERT_PAIR -> {
+                        val right = PairSymbols.pairFor(ch)!!
+                        conn.commitText(maybeTraditional(ch.toString() + right), 0)
+                        return
+                    }
+                    PairSymbols.Decision.SKIP_OVER -> {
+                        val ext = conn.getExtractedText(
+                            android.view.inputmethod.ExtractedTextRequest(), 0
+                        )
+                        if (ext != null) {
+                            conn.setSelection(ext.selectionStart + 1, ext.selectionEnd + 1)
+                            return
+                        }
+                        // 取不到选区信息时退回原样上屏（极少数编辑器）
+                    }
+                    PairSymbols.Decision.INSERT_RAW -> Unit
+                }
+            }
+        }
         ic()?.commitText(maybeTraditional(text), 1)
     }
+
+    /** 清空当前手写板笔迹与识别候选（选字上屏、切走切回、空格/回车后都走这里）。 */
+    private fun clearHandwritingPad() {
+        handwritingPad?.clearStrokes()
+        handwritingStripRow?.removeAllViews()
+    }
+
+    private fun handwritingHasStrokes(): Boolean =
+        handwritingPad?.getStrokes()?.isNotEmpty() == true
 
     private fun pickCandidate(cand: Candidate) {
         feedback()
@@ -1153,7 +1197,17 @@ class ShuxieImeService : InputMethodService() {
                 nineSeparators = SeparatorInput.pruneNine(nineSeparators, composing.length)
                 updateComposing()
             }
-            else -> ic()?.deleteSurroundingText(1, 0)
+            else -> {
+                // 空对子中间退格：一次删掉左右两个符号
+                val conn = ic()
+                val before = conn?.getTextBeforeCursor(1, 0)?.toString()?.lastOrNull()
+                val after = conn?.getTextAfterCursor(1, 0)?.toString()?.firstOrNull()
+                if (PairSymbols.isEmptyPair(before, after)) {
+                    conn?.deleteSurroundingText(1, 1)
+                } else {
+                    conn?.deleteSurroundingText(1, 0)
+                }
+            }
         }
     }
 
@@ -1572,6 +1626,10 @@ class ShuxieImeService : InputMethodService() {
     private fun rebuildKeyboard() {
         val area = keyboardArea?: return
         dismissKeyBubble()
+        // 键盘整块重建：旧手写板随视图一起丢弃，引用一并清掉防残留
+        clearHandwritingPad()
+        handwritingPad = null
+        handwritingStripRow = null
         nineLeftColumn = null
         nineOneKey = null
         fullShiftKey = null
@@ -1639,14 +1697,9 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun buildFullKeys(area: LinearLayout) {
-        // 数字行（中文/英文/德文/日文/韩文全键都给）
-        addRow(area, "1234567890".map { d ->
-                Key(d.toString(), func = true, bubble = d.toString()) {
-                    feedback()
-                    commitComposingRaw()
-                    commitText(d.toString())
-                }
-            })
+        // 不再单独占一行数字行：全键总高与九键一致（实机反馈切换跳高）。
+        // 数字改在字母键长按 q-p 出（英文/中文全拼）；双拼/五笔长按不给数字，
+        // 用底行「符」长按打开数字键盘页（同为九键高）。
         val rows = letterRows()
         rows.forEachIndexed { rowIndex, rowStr ->
             val keys = ArrayList<Key>()
@@ -1694,7 +1747,9 @@ class ShuxieImeService : InputMethodService() {
             else -> listOf("," to ",", "." to ".")
         }
         val keys = ArrayList<Key>()
-        keys += Key("符", weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[0], func = true) {
+        keys += Key("符", weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[0], func = true,
+            desc = "符号，点按打开符号键盘，长按打开数字键盘",
+            longAction = { numericPage = true; rebuildKeyboard() }) {
             feedback(); symbolsPage = true; rebuildKeyboard()
         }
         keys += Key(
@@ -1728,7 +1783,8 @@ class ShuxieImeService : InputMethodService() {
             Key("丨", weight = 2f, sub = "2 竖", desc = "竖", bubble = "竖") { onStrokeDigit('2') },
             Key("丿", weight = 2f, sub = "3 撇", desc = "撇", bubble = "撇") { onStrokeDigit('3') },
             Key("丶", weight = 2f, sub = "4 捺", desc = "捺", bubble = "捺") { onStrokeDigit('4') },
-            Key("折", weight = 2f, sub = "5 折", desc = "折", bubble = "折") { onStrokeDigit('5') }
+            Key("折", weight = 2f, sub = "5 折", desc = "折", bubble = "折") { onStrokeDigit('5') },
+            Key("通配", weight = 2f, sub = "0 任意一笔", desc = "通配，任意一笔", bubble = "通配") { onStrokeDigit('0') }
         ), rows = 2)
         addRow(area, listOf(
             Key("符", weight = 1.5f, func = true) {
@@ -1812,6 +1868,8 @@ class ShuxieImeService : InputMethodService() {
                     })
             }
         }
+        handwritingPad = pad
+        handwritingStripRow = stripRow
         pad.onStrokeEnd = { showRecognized(HandwritingData.recognize(pad.getStrokes())) }
         val padHeight = if (full) {
             val screenH = resources.displayMetrics.heightPixels
@@ -1831,9 +1889,15 @@ class ShuxieImeService : InputMethodService() {
                 pad.clearStrokes()
                 stripRow.removeAllViews()
             },
-            Key("⌫", weight = 2f, func = true) { onDelete() },
-            Key("空格", weight = 4f) { onSpace() },
-            Key("↵", weight = 2f, func = true) { onEnter() }
+            // 有没选的笔迹时 ⌫ 先清笔迹（不误删宿主文字）；清完再退格走宿主删除
+            Key("⌫", weight = 2f, func = true) {
+                if (handwritingHasStrokes()) {
+                    feedback()
+                    clearHandwritingPad()
+                } else onDelete()
+            },
+            Key("空格", weight = 4f) { onSpace(); clearHandwritingPad() },
+            Key("↵", weight = 2f, func = true) { onEnter(); clearHandwritingPad() }
         ))
     }
 
@@ -1972,6 +2036,9 @@ class ShuxieImeService : InputMethodService() {
     * 当前音节高亮（强调色底 + 白字）；已锁定时首项是「全部」可解除锁定。
     */
     private fun rebuildNineLeftColumn(container: LinearLayout) {
+        // 打字途中每键都重建左列：先记住滚动位置，同锁定状态不跳回去
+        // （旧逻辑每次重建新 ScrollView + 按选中项滚，是「左侧乱跳」的来源之一）
+        val prevScrollY = (container.getChildAt(0) as? ScrollView)?.scrollY ?: 0
         container.removeAllViews()
         fun item(label: String, highlighted: Boolean, desc: String, action: () -> Unit): TextView =
         TextView(this).apply {
@@ -2014,6 +2081,7 @@ class ShuxieImeService : InputMethodService() {
         }
         val eng = engine
         if (composing.isEmpty() || eng == null) {
+            nineLeftLockCount = -1
             // 无组字：标点竖排四等分，行为不变
             listOf("，", "。", "？", "！").forEach { punct ->
                 container.addView(
@@ -2084,14 +2152,20 @@ class ShuxieImeService : InputMethodService() {
             container.addView(inner, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
+            nineLeftLockCount = lockedSyllables.size
         } else {
             scroll.addView(inner)
             container.addView(scroll, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
-            if (selectedIndex > 3) {
+            // 同一锁定状态内续打：恢复原滚动位置不跳；锁定变化（点选/解除）
+            // 或首次出现时，才按当前音节滚到可见处。
+            if (nineLeftLockCount == lockedSyllables.size && prevScrollY > 0) {
+                scroll.post { scroll.scrollTo(0, prevScrollY) }
+            } else if (selectedIndex > 3) {
                 scroll.post { scroll.scrollTo(0, (selectedIndex - 3) * itemHeight) }
             }
+            nineLeftLockCount = lockedSyllables.size
         }
     }
 
@@ -2217,13 +2291,17 @@ class ShuxieImeService : InputMethodService() {
         }
         area.addView(tabs, matchWrap())
         val cat = Symbols.CATEGORIES[symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)]
-        // 四乘四：每页 16 个大键（4 列 x 4 行），类内分页；末页不足补空位保持网格
-        val pages = Symbols.pages(cat)
-        symbolPageIndex = symbolPageIndex.coerceIn(0, pages.lastIndex)
-        val pageSymbols = pages[symbolPageIndex]
-        val rows = pageSymbols.chunked(Symbols.COLUMNS).toMutableList()
-        while (rows.size < Symbols.ROWS_PER_PAGE) rows += ""
-        for (rowStr in rows) {
+        // 整类 40 个符号一次铺进可滚动网格（不再分页条）：滚动区高度按
+        // 「九键总高 - 页签 - 底行」算，符号页总高与九键相同、切换不跳高
+        //（实机反馈）。符号多于一屏时上下滑看全。
+        val gridScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        gridScroll.addView(grid)
+        area.addView(gridScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(KeyboardGeometry.symbolGridHeightDp(settings.keyHeightScale))
+        ))
+        cat.symbols.chunked(Symbols.COLUMNS).forEach { rowStr ->
             val keys = rowStr.map { ch ->
                 Key(
                 ch.toString(),
@@ -2232,36 +2310,8 @@ class ShuxieImeService : InputMethodService() {
                 ) { onPunctuation(ch.toString()) }
             }.toMutableList()
             while (keys.size < Symbols.COLUMNS) keys += Key("", func = true) {}
-            addRow(area, keys)
+            addRow(grid, keys)
         }
-        // 分页条：上一页 / 页码 / 下一页（紧凑一行，不占符号网格）
-        val pager = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun pagerButton(label: String, enabled: Boolean, action: () -> Unit) = TextView(this).apply {
-            text = label
-            textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 34f)
-            applyFont(medium = true)
-            setTextColor(if (enabled) s.accent else Design.textTertiary(s))
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = enabled
-            contentDescription = label
-            setOnClickListener { if (enabled) { feedback(); action() } }
-        }
-        pager.addView(pagerButton("上一页", symbolPageIndex > 0) {
-            symbolPageIndex--; rebuildKeyboard()
-        }, LinearLayout.LayoutParams(0, dp(34f), 1f))
-        pager.addView(TextView(this).apply {
-            text = "%d / %d".format(symbolPageIndex + 1, pages.size)
-            textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 34f)
-            applyFont()
-            setTextColor(Design.textSecondary(s))
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-        }, LinearLayout.LayoutParams(0, dp(34f), 1f))
-        pager.addView(pagerButton("下一页", symbolPageIndex < pages.lastIndex) {
-            symbolPageIndex++; rebuildKeyboard()
-        }, LinearLayout.LayoutParams(0, dp(34f), 1f))
-        area.addView(pager, matchWrap())
         addRow(area, listOf(
         Key("返回", weight = Symbols.BOTTOM_WEIGHTS[0], func = true) {
             feedback(); symbolsPage = false; rebuildKeyboard()

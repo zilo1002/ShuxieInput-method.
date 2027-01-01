@@ -16,9 +16,6 @@ object WubiDict {
     private var byCode: Map<String, List<String>> = emptyMap()
 
     @Volatile
-    private var sortedByCode: List<Entry> = emptyList()
-
-    @Volatile
     var loaded: Boolean = false
         private set
 
@@ -43,7 +40,6 @@ object WubiDict {
     fun bind(list: List<Entry>) {
         entries = list
         byCode = list.groupBy({ it.code }, { it.word })
-        sortedByCode = list.sortedBy { it.code }
         loaded = true
     }
 
@@ -53,13 +49,11 @@ object WubiDict {
         val result = LinkedHashSet<String>()
         if ('z' !in code) {
             byCode[code]?.forEach { result.add(it) }
-            val idx = sortedByCode.binarySearchBy(code) { it.code }
-            var i = if (idx >= 0) idx else -idx - 1
-            while (i < sortedByCode.size && result.size < 80) {
-                val e = sortedByCode[i]
-                if (!e.code.startsWith(code)) break
-                result.add(e.word)
-                i++
+            // 前缀补全按词表频率序（文件序），不按编码字母序——否则打到一半
+            // （如 gg 等「一」全码）候选会被字母序排乱、常用字沉底。
+            for (e in entries) {
+                if (result.size >= 80) break
+                if (e.code.length > code.length && e.code.startsWith(code)) result.add(e.word)
             }
         } else {
             for (e in entries) {

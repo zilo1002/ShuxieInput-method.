@@ -623,18 +623,14 @@ class PinyinEngine(
                 code.length <= remaining.length && remaining.startsWith(code)
         }
         fun freqOf(syl: String): Int = lexicon.exact(syl).firstOrNull()?.freq ?: 0
-        fun isInitialOfLonger(syl: String): Boolean =
-            syl.length == 1 && complete.any { it.length > 1 && it.startsWith(syl) }
         // 全部匹配音节都返回（左列可上下滚动到达），不固定截断 4 个。
-        // 排序（实机反馈左侧拼音乱）：先把恰好用完已打数字的完整音节
-        // （748->shu）放在最前，其次较短完整音节，最后单字母声母；
-        // 组内按词频降序、同频按字母序，顺序稳定可预期。
+        // 排序必须与 remaining 长度、与当前过滤结果都无关（实机反馈左侧拼音
+        // 乱跳）：旧逻辑「恰好用完数字的音节置顶」，每多打一位数字整列重排。
+        // 现只按——音节越长越靠前（完整音节比单字母声母优先）、词频降序、
+        // 同频字母序——任意两个音节的相对顺序在任何过滤子集里都恒定，
+        // 变长只能过滤掉后面的、绝不改已见顺序。
         return complete.sortedWith(
-            compareByDescending<String> {
-                    Lexicon.t9Code(it).length == remaining.length
-                }
-                .thenByDescending { it.length > 1 }
-                .thenByDescending { isInitialOfLonger(it) }
+            compareByDescending<String> { it.length }
                 .thenByDescending { freqOf(it) }
                 .thenBy { it }
         )
