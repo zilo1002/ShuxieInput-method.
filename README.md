@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.7 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.8 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.7 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.8 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.1.7）：
+按实际代码核实（0.1.1.8）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -188,6 +188,20 @@ ShuxieInput-method./
 ## 📜 版本历史
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+
+### [0.1.1.8] — 2027-01-02
+
+- 修复：九键字母消失（键帽只剩小数字、空格主字没了）——根因是双行键用单个 TextView 两行文字，恢复字体内边距后第二行被顶出键帽。改为上下两个独立文字行（小字行+主字行）整组在键帽正中间，主字字号设下限，字母/符号/汉字/数字无论高度字体怎么调都居中完整可见不贴边不裁切；全键/数字/符号键盘同查
+- 改进：键盘调节滑杆移进键盘区内悬浮（148dp），键盘外额外占高为 0，不占上方空间不把键盘顶下去，键盘本体实时预览
+- 重做：符号键盘整版重做——常用/中文/英文/数学/货币/特殊六分类页签，每类 40 个均匀网格居中不裁切，常用标点一键可达，长按变体，返回/空格/删除/回车底行完整
+- 说明：debug 测试构建，未经真机验证
+
+### [0.1.1.8] — 2027-01-02
+
+- Fixed: 9-key letters vanished (key caps showed only small digits, space main label gone) — two-line keys used one TextView with two text lines, and restored font padding pushed the second line out of the cap. Now two independent text rows (hint row + main row) centered as a group in the cap, with a main-label size floor; letters/symbols/characters/digits stay centered and fully visible at any height/font setting; full/numeric/symbol keyboards checked the same way
+- Improved: keyboard-adjustment sliders now float inside the keyboard area (148dp) with zero extra height outside it — no space taken above the keyboard, live preview on the keyboard itself
+- Redone: symbol keyboard rebuilt with six category tabs (Common/Chinese/English/Math/Currency/Special), 40 symbols each in a uniform centered grid, common punctuation one tap away, long-press variants, full back/space/delete/enter bottom row
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.7] — 2027-01-02
 
@@ -302,7 +316,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.7 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.8 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -350,7 +364,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.7 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.8 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -370,7 +384,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.1.7):
+Verified against the actual code (0.1.1.8):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.

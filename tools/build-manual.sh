@@ -50,8 +50,8 @@ base64 -d "$ROOT/app/src/main/font/shuxie-sans.otf.b64" > "$BUILD/assets/shuxie-
   --java "$BUILD/gen" \
   --min-sdk-version 35 \
   --target-sdk-version 35 \
-  --version-code 9 \
-  --version-name 0.1.1.7 \
+  --version-code 10 \
+  --version-name 0.1.1.8 \
   "$BUILD/res.zip"
 
 echo "== kotlinc =="
@@ -80,6 +80,6 @@ if [ ! -f "$BUILD/debug.keystore" ]; then
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 "$APKSIGNER" sign --ks "$BUILD/debug.keystore" --ks-pass pass:android \
-  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.7-debug.apk" "$BUILD/aligned.apk"
-"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.7-debug.apk" | head -5
-echo "APK: $BUILD/shuxie-v0.1.1.7-debug.apk"
+  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.8-debug.apk" "$BUILD/aligned.apk"
+"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.8-debug.apk" | head -5
+echo "APK: $BUILD/shuxie-v0.1.1.8-debug.apk"

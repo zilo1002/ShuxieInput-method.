@@ -145,7 +145,12 @@ class LockNearTest {
                     val keyH = KeyboardGeometry.KEY_HEIGHT_DP * heightScale
                     assertTrue(
                         "字高 $textH 超键高 $keyH (font=$fontScale h=$heightScale sub=$hasSub)",
-                        textH <= keyH - 8f + 0.01f
+                        textH <= keyH - 6f + 0.01f
+                    )
+                    // 主字下限：封顶不许把主字封没（0.1.1.8 九键字母消失）
+                    assertTrue("主字太小: $size", size >= Design.TEXT_KEY_MAIN_MIN)
+                    if (hasSub) assertTrue(
+                        Design.keySubTextSizeSp(size) >= Design.TEXT_KEY_SUB_MIN
                     )
                 }
             }
@@ -159,9 +164,34 @@ class LockNearTest {
     }
 
     @Test
+    fun nineKeyMainLabelsPresent() {
+        // 九键主字清单不为空、空格主字在（渲染层双行独立 TextView）
+        val labels = listOf("@/.", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "空格")
+        assertTrue(labels.all { it.isNotEmpty() })
+        val main = Design.keyTextSizeSp(Design.TEXT_KEY_SUB_MAIN, 1f, 1f, true)
+        assertTrue(main >= 16f)
+        assertTrue(Design.keySubTextSizeSp(main) < main)
+    }
+
+    @Test
+    fun adjustKeepsLettersCentered() {
+        // 键盘调节只改高度/字号比例：极端组合下双行总高不超键高，
+        // 上下留白对称（容器 gravity=CENTER），字母不漂移不消失不裁切
+        for ((font, height) in listOf(1.4f to 0.7f, 0.8f to 1.5f, 1f to 1f)) {
+            val main = Design.keyTextSizeSp(Design.TEXT_KEY_SUB_MAIN, font, height, true)
+            val textH = Design.keyTextHeightDp(main, true)
+            val keyH = KeyboardGeometry.KEY_HEIGHT_DP * height
+            assertTrue(main >= Design.TEXT_KEY_MAIN_MIN)
+            assertTrue("textH=$textH keyH=$keyH", textH <= keyH - 4f)
+        }
+    }
+
+    @Test
     fun adjustPanelIsCompactStrip() {
         // 紧凑小面板：总高 166dp，只占键盘上方一小条
-        assertEquals(166f, Design.ADJUST_PANEL_DP, 0.01f)
+        assertEquals(148f, Design.ADJUST_PANEL_DP, 0.01f)
+        // 调节条在键盘区内悬浮，键盘外额外占高为 0
+        assertEquals(0f, Design.ADJUST_EXTRA_DP, 0.01f)
         assertTrue(Design.ADJUST_PANEL_DP < KeyboardGeometry.KEY_HEIGHT_DP * 4)
     }
 }

@@ -104,6 +104,19 @@ class DesignTest {
         assertEquals(10f, Symbols.BOTTOM_WEIGHTS.sum(), 0.001f)
         // 面板符号同样无重复
         assertEquals(Symbols.PANEL_ALL.size, Symbols.PANEL_ALL.toSet().size)
+        // 六分类页签，每类严格 40 个（10x4 网格）、类内无重复
+        assertEquals(
+            listOf("常用", "中文", "英文", "数学", "货币", "特殊"),
+            Symbols.CATEGORIES.map { it.name }
+        )
+        for (cat in Symbols.CATEGORIES) {
+            assertEquals("${cat.name} 应40个", 40, cat.symbols.length)
+            assertEquals("${cat.name} 类内重复", 40, cat.symbols.toSet().size)
+            assertEquals(4, cat.symbols.chunked(Symbols.COLUMNS).size)
+        }
+        // 长按变体存在且非空
+        assertTrue(Symbols.LONG_PRESS.isNotEmpty())
+        assertTrue(Symbols.LONG_PRESS.values.all { it.isNotEmpty() })
     }
 
     @Test

@@ -34,6 +34,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.widget.ImageView
 import android.widget.PopupWindow
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -95,6 +96,7 @@ class ShuxieImeService : InputMethodService() {
     private var shiftOn = false
     private var capsLock = false
     private var symbolsPage = false
+    private var symbolCategory = 0
     private var numericMode = false
     private var numericPage = false
     private var sensitiveField = false
@@ -124,8 +126,8 @@ class ShuxieImeService : InputMethodService() {
     // 组字时需要局部刷新的键（左列音节筛选、1/分词键、全键分词键），
     // 避免每按一键重建整个键盘（卡顿来源）
     private var nineLeftColumn: LinearLayout? = null
-    private var nineOneKey: TextView? = null
-    private var fullShiftKey: TextView? = null
+    private var nineOneKey: View? = null
+    private var fullShiftKey: View? = null
     private var bubblePopup: PopupWindow? = null
 
     private enum class Panel {
@@ -1145,30 +1147,16 @@ val action: () -> Unit
 private fun keyHeight(rows: Int = 1): Int =
 dp(KeyboardGeometry.keyHeightDp(rows, settings.keyHeightScale))
 
-private fun keyView(key: Key, rows: Int = 1): TextView {
+private fun keyView(key: Key, rows: Int = 1): View {
 val s = skin()
 val bg = pressedBackground(
 if (key.func) s.funcKeyBg else s.keyBg,
 dp(Design.RADIUS_KEY).toFloat(), stroke = true
 )
-return TextView(this).apply {
-if (key.sub.isNotEmpty()) {
-val full = key.sub + "\n" + key.label
-text = SpannableString(full).apply {
-setSpan(RelativeSizeSpan(0.5f), 0, key.sub.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-setSpan(
-ForegroundColorSpan(Design.textTertiary(s)), 0, key.sub.length,
-Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-)
-}
-setLineSpacing(0f, 1.0f)
-} else {
-text = key.label
-}
-// 字号层级走设计令牌；功能键中等字重，字母/汉字键常规字重
-applyFont(medium = key.func)
-// 字号按键高封顶：字体放大/键盘调矮时自动降档，字母不裁切
-textSize = Design.keyTextSizeSp(
+// 键帽结构（0.1.1.8）：上下两个独立文字行（小字行 + 主字行），
+// 不再用单个 TextView 的两行文字——恢复 includeFontPadding 后
+// 第二行会被字体内边距顶出键帽，主字整行消失（实机：九键只剩数字）。
+val mainSize = Design.keyTextSizeSp(
 when {
 key.sub.isNotEmpty() -> Design.TEXT_KEY_SUB_MAIN
 key.label.length == 1 -> Design.TEXT_KEY_SINGLE
@@ -1178,18 +1166,44 @@ else -> Design.TEXT_KEY_MULTI
 settings.fontScale, settings.keyHeightScale * rows,
 key.sub.isNotEmpty()
 )
-if (key.label.length in 3..4 && key.label.all { it in 'A'..'Z' }) {
-letterSpacing = 0.06f
-}
-setTextColor(if (key.func) s.funcKeyText else s.keyText)
+fun line(text: String, sizeSp: Float, color: Int, medium: Boolean, tag: String) =
+TextView(this).apply {
+this.text = text
+this.tag = tag
+textSize = sizeSp
+applyFont(medium = medium)
+setTextColor(color)
 gravity = Gravity.CENTER
-maxLines = if (key.sub.isNotEmpty()) 2 else 1
-// 保留字体内边距：关掉会切掉字母下半截（ABC 底部裁切实机反馈）
-includeFontPadding = true
-setPadding(dp(1f), dp(2f), dp(1f), dp(2f))
+maxLines = 1
+setSingleLine(true)
+includeFontPadding = false
+setLineSpacing(0f, 1.0f)
+setPadding(dp(1f), 0, dp(1f), 0)
+layoutParams = LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT,
+ViewGroup.LayoutParams.WRAP_CONTENT
+)
+}
+val main = line(
+key.label, mainSize,
+if (key.func) s.funcKeyText else s.keyText, key.func, "key_main"
+)
+if (key.label.length in 3..4 && key.label.all { it in 'A'..'Z' }) {
+main.letterSpacing = 0.06f
+}
+return LinearLayout(this).apply {
+orientation = LinearLayout.VERTICAL
+gravity = Gravity.CENTER
 background = bg
 isClickable = true
 contentDescription = key.desc.ifEmpty { key.label }
+if (key.sub.isNotEmpty()) {
+addView(line(
+key.sub, Design.keySubTextSizeSp(mainSize),
+Design.textTertiary(s), false, "key_sub"
+))
+}
+addView(main)
 val lp = LinearLayout.LayoutParams(0, keyHeight(rows), key.weight)
 lp.setMargins(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f))
 layoutParams = lp
@@ -1340,8 +1354,8 @@ private fun shiftKeyLabel(): String =
 if (settings.lang == Lang.ZH && composing.isNotEmpty()) "分词"
 else if (capsLock) "⇪" else "⇧"
 
-private fun updateFullShiftKey(view: TextView) {
-view.text = shiftKeyLabel()
+private fun updateFullShiftKey(view: View) {
+(view.findViewWithTag<TextView>("key_main"))?.text = shiftKeyLabel()
 view.contentDescription =
 if (shiftKeyLabel() == "分词") "分词，插入拼音隔断" else "上档"
 }
@@ -1490,7 +1504,7 @@ val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 columns.addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight))
 return col
 }
-fun columnKey(col: LinearLayout, key: Key, rows: Int = 1): TextView {
+fun columnKey(col: LinearLayout, key: Key, rows: Int = 1): View {
 val view = keyView(key, rows)
 view.layoutParams = LinearLayout.LayoutParams(
 ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(rows)
@@ -1590,20 +1604,17 @@ area.addView(columns, matchWrap())
 }
 
 /** 九键 1 键：无组字是 @/.，组字时变分词键。 */
-private fun updateNineOneKey(view: TextView) {
+private fun updateNineOneKey(view: View) {
+val main = view.findViewWithTag<TextView>("key_main")
+val sub = view.findViewWithTag<TextView>("key_sub")
 if (composing.isEmpty()) {
-val full = "1\n@/."
-
-view.text = SpannableString(full).apply {
-setSpan(RelativeSizeSpan(0.52f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-setSpan(
-ForegroundColorSpan(Design.textTertiary(skin())), 0, 1,
-Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-)
-}
+sub?.visibility = View.VISIBLE
+sub?.text = "1"
+main?.text="@/."
 view.contentDescription = "1 @/."
 } else {
-view.text = "分词"
+sub?.visibility = View.GONE
+main?.text = "分词"
 view.contentDescription = "分词，插入拼音隔断"
 }
 }
@@ -1734,7 +1745,7 @@ columns.addView(col, LinearLayout.LayoutParams(
 ))
 return col
 }
-fun columnKey(col: LinearLayout, key: Key, rows: Int = 1): TextView {
+fun columnKey(col: LinearLayout, key: Key, rows: Int = 1): View {
 val view = keyView(key, rows)
 view.layoutParams = LinearLayout.LayoutParams(
 ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(rows)
@@ -1814,11 +1825,39 @@ area.addView(columns, matchWrap())
 }
 
 private fun buildSymbolKeys(area: LinearLayout) {
-// 统一 10 列网格（与全键几何一致）：每行严格 10 个、去重、按类排列，
-// 键帽宽高比正常、间距均匀；底行权重合计 10 与上方对齐。
-for (rowStr in Symbols.ROWS) {
+// 符号键盘整版重做：分类页签（常用/中文/英文/数学/货币/特殊）+
+// 每类 10 列 x 4 行均匀网格，键帽内容整组居中；底行返回/空格/删除/回车。
+val s = skin()
+val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+Symbols.CATEGORIES.forEachIndexed { index, cat ->
+val selected = index == symbolCategory
+tabs.addView(TextView(this).apply {
+text = cat.name
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = selected)
+setTextColor(if (selected) s.accent else Design.textSecondary(s))
+gravity = Gravity.CENTER
+includeFontPadding = false
+background = GradientDrawable().apply {
+cornerRadius = dp(Design.RADIUS_PILL).toFloat()
+setColor(if (selected) Design.accentSoft(s) else s.bg)
+}
+isClickable = true
+contentDescription = "符号分类 ${cat.name}"
+setOnClickListener { feedback(); symbolCategory = index; rebuildKeyboard() }
+}, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
+setMargins(dp(2f), dp(2f), dp(2f), dp(2f))
+})
+}
+area.addView(tabs, matchWrap())
+val cat = Symbols.CATEGORIES[symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)]
+for (rowStr in cat.symbols.chunked(Symbols.COLUMNS)) {
 addRow(area, rowStr.map { ch ->
-Key(ch.toString()) { onPunctuation(ch.toString())}
+Key(
+ch.toString(),
+longPress = Symbols.LONG_PRESS[ch] ?: emptyList(),
+desc = "符号 $ch"
+) { onPunctuation(ch.toString()) }
 })
 }
 addRow(area, listOf(
@@ -1827,9 +1866,9 @@ feedback(); symbolsPage = false; rebuildKeyboard()
 },
 Key("空格", sub = "长按语音", weight = Symbols.BOTTOM_WEIGHTS[1],
 desc = "空格，长按语音输入",
-longAction = { startVoice() }) { onSpace()},
-Key("⌫", weight = Symbols.BOTTOM_WEIGHTS[2], func = true, desc = "删除") { onDelete()},
-Key("↵", weight = Symbols.BOTTOM_WEIGHTS[3], func = true, desc = "回车") { onEnter()}
+longAction = { startVoice() }) { onSpace() },
+Key("⌫", weight = Symbols.BOTTOM_WEIGHTS[2], func = true, desc = "删除") { onDelete() },
+Key("↵", weight = Symbols.BOTTOM_WEIGHTS[3], func = true, desc = "回车") { onEnter() }
 ))
 }
 
@@ -1987,7 +2026,6 @@ setStroke(dp(1f), Design.hairline(skin()))
 }
 setPadding(dp(6f), dp(2f), dp(6f), dp(4f))
 }
-area.addView(card, matchWrap())
 // 标题行：取消 / 键盘调节 / 完成（36dp，按钮克制）
 val titleRow = LinearLayout(this).apply {
 orientation = LinearLayout.HORIZONTAL
@@ -2111,7 +2149,7 @@ gravity = Gravity.CENTER_VERTICAL
 setPadding(dp(8f), 0, dp(2f), 0)
 }
 hintRow.addView(TextView(this).apply {
-text = "拖动滑杆，下方键盘实时预览"
+text = "拖动滑杆，键盘实时预览"
 textSize = Design.TEXT_PANEL_SMALL
 applyFont()
 setTextColor(Design.textSecondary(skin()))
@@ -2127,10 +2165,23 @@ rebuildCandidates()
 })
 card.addView(hintRow, matchWrap())
 
-// 实时预览：下方就是当前真键盘（可直接试打），滑杆拖动立即重建预览
+// 调节条在键盘区内：FrameLayout 里真键盘贴底、滑杆卡悬浮覆盖键盘上部，
+// 总占高就是键盘本身，键盘上方不额外占空间、不把键盘顶下去。
+// 拖动滑杆键盘本体实时变化（高度/字号/抬高），下部键位可直接试打。
+val frame = FrameLayout(this)
 val preview = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 adjustPreviewArea = preview
-area.addView(preview, matchWrap())
+frame.addView(preview, FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT,
+ViewGroup.LayoutParams.WRAP_CONTENT,
+Gravity.BOTTOM
+))
+frame.addView(card, FrameLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT,
+ViewGroup.LayoutParams.WRAP_CONTENT,
+Gravity.TOP
+).apply { setMargins(dp(6f), dp(4f), dp(6f), 0) })
+area.addView(frame, matchWrap())
 buildKeys(preview)
 }
 

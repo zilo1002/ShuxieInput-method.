@@ -66,17 +66,23 @@ object Design {
         if (syllable.length >= 6) 12.5f else 14f
 
     // ---- 键盘调节紧凑面板（dp）：只占键盘上方一小条，不遮挡预览 ----
-    const val ADJUST_TITLE_DP = 36f     // 标题行：取消/键盘调节/完成
-    const val ADJUST_ROW_DP = 36f       // 每行滑杆：标签+滑杆+数值
-    const val ADJUST_HINT_DP = 22f      // 底部提示+恢复默认一行
-    /** 调节面板总高（不含下方真键盘预览）：36+3*36+22=166dp。 */
+    const val ADJUST_TITLE_DP = 32f     // 标题行：取消/键盘调节/完成
+    const val ADJUST_ROW_DP = 32f       // 每行滑杆：标签+滑杆+数值
+    const val ADJUST_HINT_DP = 20f      // 底部提示+恢复默认一行
+    /** 调节条悬浮在键盘区内（FrameLayout 覆盖键盘上部），总高 32+3*32+20=148dp，键盘外额外占高为 0，不把键盘顶下去。 */
     const val ADJUST_PANEL_DP = ADJUST_TITLE_DP + ADJUST_ROW_DP * 3 + ADJUST_HINT_DP
+    /** 调节条在键盘区之外额外占的高度：0（悬浮在键盘区内）。 */
+    const val ADJUST_EXTRA_DP = 0f
+
+    /** 键帽主字字号下限（sp）：封顶再狠也不许把主字封没（0.1.1.8 实机教训）。 */
+    const val TEXT_KEY_MAIN_MIN = 13f
+    /** 键帽小字字号下限（sp）。 */
+    const val TEXT_KEY_SUB_MIN = 8.5f
 
     /**
-     * 键帽字号封顶（防裁切）：双行键（数字小字+字母主字）总高
-     * 主字*1.25 + 小字(主字*0.5)*1.25，单行键 主字*1.3，
-     * 都不得超过键高减 8dp 内边距。用户字体放大/键盘调矮时自动降档，
-     * 字母下半截不许被键帽切掉（实机反馈 ABC 底部裁切、JKL 成 IKI）。
+     * 键帽主字字号：双行键（小字行+主字行两个独立 TextView，见 keyView）
+     * 总高约 主字*1.18 + 小字*1.18，单行键 主字*1.18，
+     * 不得超过键高减 6dp；同时有下限，字母/空格主字永远是主角、完整可见。
      */
     fun keyTextSizeSp(
         baseSp: Float,
@@ -85,15 +91,19 @@ object Design {
         hasSub: Boolean
     ): Float {
         val keyDp = KeyboardGeometry.KEY_HEIGHT_DP * keyHeightScale
-        val avail = (keyDp - 8f).coerceAtLeast(18f)
-        val lineFactor = if (hasSub) 1.25f + 0.5f * 1.25f else 1.3f
+        val avail = (keyDp - 6f).coerceAtLeast(24f)
+        val lineFactor = if (hasSub) 1.18f + 0.55f * 1.18f else 1.18f
         val cap = avail / lineFactor
-        return minOf(baseSp * fontScale, cap).coerceAtLeast(10f)
+        return minOf(baseSp * fontScale, cap).coerceAtLeast(TEXT_KEY_MAIN_MIN)
     }
 
-    /** 双行键帽文字估算高度（dp），单元测试断言不超键高。 */
+    /** 键帽小字字号：主字的 0.55 倍，有下限。 */
+    fun keySubTextSizeSp(mainSp: Float): Float =
+        (mainSp * 0.55f).coerceAtLeast(TEXT_KEY_SUB_MIN)
+
+    /** 双行键帽文字估算高度（dp），单元测试断言不超键高、主字不为空。 */
     fun keyTextHeightDp(textSizeSp: Float, hasSub: Boolean): Float =
-        textSizeSp * if (hasSub) (1.25f + 0.5f * 1.25f) else 1.3f
+        textSizeSp * 1.18f + if (hasSub) keySubTextSizeSp(textSizeSp) * 1.18f else 0f
 
     // ---- 颜色派生（纯 ARGB 运算） ----
 
