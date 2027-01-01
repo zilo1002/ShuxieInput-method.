@@ -238,6 +238,77 @@ fun main(args: Array<String>) {
         "抽样 ${longCases.size} 串，失败 $relevanceFail"
     )
 
+    // 9. 全量单字覆盖（Lee 实机：很多单字打不出来）：每条单字词条按其拼音
+    // 在全键候选中、按九键码在九键候选中都必须可达（不只抽样、不只每音节一个）
+    val singlesByPy = singles.groupBy { it.pinyin }
+    var covMissFull = 0
+    var covMissFullEx = ArrayList<String>()
+    for ((py, es) in singlesByPy) {
+        val words = engine.candidates(py).map { it.word }.toSet()
+        for (e in es) {
+            if (e.word !in words) {
+                covMissFull++
+                if (covMissFullEx.size < 10) covMissFullEx += "$py/${e.word}"
+            }
+        }
+    }
+    check(
+        "全量单字覆盖-全键", covMissFull == 0,
+        "单字词条 ${singles.size}，未达 $covMissFull 例 $covMissFullEx"
+    )
+    var covMiss9 = 0
+    var covMiss9Ex = ArrayList<String>()
+    val codeCache = HashMap<String, Set<String>>()
+    for (e in singles) {
+        val code = Lexicon.t9Code(e.pinyin)
+        val words = codeCache.getOrPut(code) {
+            engine.t9Candidates(code).map { it.word }.toSet()
+        }
+        if (e.word !in words) {
+            covMiss9++
+            if (covMiss9Ex.size < 10) covMiss9Ex += "${e.pinyin}/${e.word}"
+        }
+    }
+    check(
+        "全量单字覆盖-九键", covMiss9 == 0,
+        "未达 $covMiss9 例 $covMiss9Ex"
+    )
+    // 10. 锁定音节路径单字覆盖：左侧音节列锁一音节后，该音节单字全部可达
+    var covMissLock = 0
+    var covMissLockEx = ArrayList<String>()
+    for ((syl, es) in singlesByPy) {
+        val words = engine.t9Candidates(
+            Lexicon.t9Code(syl), lockedSyllables = listOf(syl)
+        ).map { it.word }.toSet()
+        for (e in es) {
+            if (e.word !in words) {
+                covMissLock++
+                if (covMissLockEx.size < 10) covMissLockEx += "$syl/${e.word}"
+            }
+        }
+    }
+    check(
+        "锁定路径单字覆盖", covMissLock == 0,
+        "未达 $covMissLock 例 $covMissLockEx"
+    )
+    // 11. 分词隔断路径首段单字覆盖抽查（单字最多的 16 个音节作首段）
+    val sepSyls = singlesByPy.entries.sortedByDescending { it.value.size }.take(16)
+    var sepFail = ArrayList<String>()
+    for ((syl, es) in sepSyls) {
+        val fullWords = engine.candidates("$syl'a").map { it.word }.toSet()
+        if (es.any { it.word !in fullWords }) sepFail += "full:$syl"
+        val code = Lexicon.t9Code(syl)
+        val t9Words = engine.t9Candidates(
+            code + "2", separators = setOf(code.length)
+        ).map { it.word }.toSet()
+        val firstSingles = lexicon.singleCharsByT9(code).map { it.word }
+        if (firstSingles.any { it !in t9Words }) sepFail += "t9:$syl"
+    }
+    check(
+        "分词路径首段单字覆盖", sepFail.isEmpty(),
+        "抽查音节 ${sepSyls.map { it.key }}，失败 $sepFail"
+    )
+
     println(if (failures == 0) "AUDIT PASS" else "AUDIT FAIL ($failures)")
     if (failures > 0) exitProcess(1)
 }

@@ -91,6 +91,69 @@ class SingleCharTest {
     }
 
     @Test
+    fun lockedPathAllSinglesReachable() {
+        // 锁定音节后单字保底：旧版锁定路径只给前 12 + take(60) 截断，
+        // 60 名开外的单字（僻）打不出来
+        val entries = ArrayList<LexEntry>()
+        for (i in 0 until 100) {
+            entries += LexEntry("pi", ('\u4E00' + i).toString(), 100000 - i)
+        }
+        entries += LexEntry("pi", "僻", 325)
+        val eng = engineWith(entries)
+        val locked = eng.t9Candidates("74", lockedSyllables = listOf("pi"))
+        assertTrue("锁定 pi 后僻必须可达", locked.any { it.word == "僻" })
+        // 全键带隔断分词：首段单字同样保底
+        val sepEntries = ArrayList<LexEntry>()
+        for (i in 0 until 100) {
+            sepEntries += LexEntry("yu", ('\u4E00' + i).toString(), 100000 - i)
+        }
+        sepEntries += LexEntry("yu", "郁", 1)
+        sepEntries += LexEntry("xian", "先", 25558)
+        val eng2 = engineWith(sepEntries)
+        assertTrue(
+            "yu'xian 首段单字郁必须可达",
+            eng2.candidates("yu'xian").any { it.word == "郁" }
+        )
+        assertTrue(
+            "九键分词首段单字郁必须可达",
+            eng2.t9Candidates("989426", separators = setOf(2)).any { it.word == "郁" }
+        )
+    }
+
+    @Test
+    fun nonSyllablePinyinSinglesReachable() {
+        // 拼音不在 syllables.txt 里（如 bia 的「吧」）单字也要保底可达，
+        // 不被 60 条上限截掉
+        val entries = ArrayList<LexEntry>()
+        for (i in 0 until 100) {
+            entries += LexEntry("bia", ('\u4E00' + i).toString(), 100000 - i)
+        }
+        entries += LexEntry("bia", "吧", 25526)
+        val eng = PinyinEngine(Lexicon.of(entries, setOf("xian")))
+        assertTrue("吧必须可达", eng.candidates("bia").any { it.word == "吧" })
+    }
+
+    @Test
+    fun syllableOptionsExactMatchFirst() {
+        // 左列排序：恰好用完已打数字的完整音节最前（748->shu），
+        // 然后较短完整音节按词频，单字母声母最后，不按纯词频乱跳
+        val eng = PinyinEngine(
+            Lexicon.of(
+                listOf(
+                    LexEntry("shu", "竖", 1185),
+                    LexEntry("qi", "其", 90000),
+                    LexEntry("si", "四", 80000)
+                ),
+                setOf("shu", "qi", "si", "s", "q", "p", "r")
+            )
+        )
+        val options = eng.t9SyllableOptions("748")
+        assertEquals("shu", options.first())
+        assertTrue("qi 应在单字母之前", options.indexOf("qi") < options.indexOf("s"))
+        assertTrue("s 应在选项内", "s" in options)
+    }
+
+    @Test
     fun segmentDisplayMatchesInputLetters() {
         val eng = engineWith(listOf(LexEntry("zhan", "占", 50000)))
         for (input in listOf("zhan", "shengpizi", "nihao", "shenqingxin")) {

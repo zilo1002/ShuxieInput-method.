@@ -115,6 +115,12 @@ class ShuxieImeService : InputMethodService() {
     private var voicePartial: String = ""
     private var voiceStatus: String = ""
     private var voiceStartedAt: Long = 0L
+    // 语音会话代数：每次开始/结束/取消/出错自增，迟到回调凭代数判定丢弃，
+    // 防止「完成」后临时文字与最终结果重复上屏、取消后结果窜进新输入框
+    private var voiceSession: Int = 0
+    private var voiceFinishing: Boolean = false
+    private var voiceRetriedOnline: Boolean = false
+    private val voiceHandler = Handler(Looper.getMainLooper())
 
     // 九键音节筛选锁定与分词隔断（组字状态的一部分，清空组字时一并清）
     private var lockedSyllables: List<String> = emptyList()
@@ -179,13 +185,18 @@ class ShuxieImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        voiceSession++
+        voiceFinishing = false
         speechRecognizer?.destroy()
+        speechRecognizer = null
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         super.onDestroy()
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
+        // 上一输入框的语音若还没结束，在新输入框开始前作废，避免迟到结果上屏错位
+        if (voiceListening || panel == Panel.VOICE) invalidateVoice()
         settings = store.loadSettings()
         currentPackage = info?.packageName
         val inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
@@ -220,6 +231,7 @@ class ShuxieImeService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        if (voiceListening || panel == Panel.VOICE) invalidateVoice()
         // 失焦：未上屏草稿提交，避免丢字
         commitComposingRaw()
         super.onFinishInput()
@@ -2668,8 +2680,8 @@ class ShuxieImeService : InputMethodService() {
     */
     private fun startVoice() {
         feedback()
-        if (voiceListening) {
-            stopVoice(commitPartial = true)
+        if (voiceListening || panel == Panel.VOICE) {
+            finishVoice()
             return
         }
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
@@ -2691,63 +2703,83 @@ class ShuxieImeService : InputMethodService() {
         }
         commitComposingRaw()
         voicePartial = ""
+        voiceRetriedOnline = false
+        voiceFinishing = false
+        val session = ++voiceSession
         voiceStatus = "正在听…说完点「完成」，或再长按空格结束"
         voiceStartedAt = System.currentTimeMillis()
         panel = Panel.VOICE
         rebuildKeyboard()
         rebuildCandidates()
-        val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this)
-        .also { speechRecognizer = it }
+        val recognizer = try {
+            speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this)
+                .also { speechRecognizer = it }
+        } catch (e: Exception) {
+            voiceSession++
+            Toast.makeText(this, "语音识别启动失败：${e.message}", Toast.LENGTH_LONG).show()
+            panel = Panel.NONE
+            rebuildKeyboard()
+            rebuildCandidates()
+            return
+        }
         recognizer.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    voiceListening = true
-                }
-                override fun onBeginningOfSpeech() {
-                    voiceStatus = "正在听…"
-                    if (panel == Panel.VOICE) rebuildKeyboard()
-                }
-                override fun onRmsChanged(rmsdB: Float) {
-                    if (panel == Panel.VOICE) rebuildKeyboard()
-                }
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    voiceStatus = "识别中…"
-                    if (panel == Panel.VOICE) rebuildKeyboard()
-                }
-                override fun onError(error: Int) {
-                    voiceListening = false
-                    val msg = VoiceLogic.errorMessage(error)
-                    if (voicePartial.isNotBlank() &&
-                    (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-                ) {
-                        commitText(voicePartial)
-                        voicePartial = ""
-                    }
-                    Toast.makeText(this@ShuxieImeService, msg, Toast.LENGTH_LONG).show()
-                    panel = Panel.NONE
-                    rebuildKeyboard()
-                    rebuildCandidates()
-                }
-                override fun onResults(results: Bundle?) {
-                    voiceListening = false
-                    val text = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull().orEmpty()
-                    if (text.isNotBlank()) commitText(text)
-                    voicePartial = ""
-                    panel = Panel.NONE
-                    rebuildKeyboard()
-                    rebuildCandidates()
-                }
-                override fun onPartialResults(partialResults: Bundle?) {
-                    voicePartial = partialResults
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull().orEmpty()
-                    if (panel == Panel.VOICE) rebuildKeyboard()
-                }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+            override fun onReadyForSpeech(params: Bundle?) {
+                if (session != voiceSession) return
+                voiceListening = true
+            }
+            override fun onBeginningOfSpeech() {
+                if (session != voiceSession) return
+                voiceStatus = "正在听…"
+                if (panel == Panel.VOICE) rebuildKeyboard()
+            }
+            override fun onRmsChanged(rmsdB: Float) {
+                if (session != voiceSession) return
+                if (panel == Panel.VOICE) rebuildKeyboard()
+            }
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                if (session != voiceSession) return
+                voiceStatus = "识别中…"
+                if (panel == Panel.VOICE) rebuildKeyboard()
+                // 已说完但迟迟没有结果/错误回调时看门狗收尾，不假死在面板上
+                scheduleVoiceWatchdog(session, 10_000L)
+            }
+            override fun onError(error: Int) {
+                handleVoiceError(session, recognizer, error)
+            }
+            override fun onResults(results: Bundle?) {
+                if (session != voiceSession) return
+                voiceListening = false
+                voiceFinishing = false
+                val text = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull().orEmpty()
+                if (text.isNotBlank()) commitText(text)
+                voicePartial = ""
+                voiceSession++
+                panel = Panel.NONE
+                rebuildKeyboard()
+                rebuildCandidates()
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (session != voiceSession) return
+                voicePartial = partialResults
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull().orEmpty()
+                if (panel == Panel.VOICE) rebuildKeyboard()
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        startListeningInternal(session, recognizer, preferOffline = true)
+        scheduleVoiceWatchdog(session, 30_000L)
+    }
+
+    /** 用给定偏好（离线优先/在线）真正拉起识别；启动抛异常时走失败收尾。 */
+    private fun startListeningInternal(
+        session: Int,
+        recognizer: SpeechRecognizer,
+        preferOffline: Boolean
+    ) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -2758,14 +2790,18 @@ class ShuxieImeService : InputMethodService() {
                 VoiceLogic.languageTag(settings.lang.name)
             )
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            if (preferOffline) {
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            }
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try {
             recognizer.startListening(intent)
-            voiceListening = true
+            if (session == voiceSession) voiceListening = true
         } catch (e: Exception) {
+            if (session != voiceSession) return
             voiceListening = false
+            voiceSession++
             Toast.makeText(this, "语音识别启动失败：${e.message}", Toast.LENGTH_LONG).show()
             panel = Panel.NONE
             rebuildKeyboard()
@@ -2773,30 +2809,134 @@ class ShuxieImeService : InputMethodService() {
         }
     }
 
-    private fun stopVoice(commitPartial: Boolean) {
-        try {
-            speechRecognizer?.stopListening()
-        } catch (e: Exception) {
-            // 识别器已停，忽略
+    /** 识别错误收尾：离线网络类失败在线重试一次；其余销毁识别器下次重建。 */
+    private fun handleVoiceError(
+        session: Int,
+        recognizer: SpeechRecognizer,
+        error: Int
+    ) {
+        if (session != voiceSession) return
+        val offlineNetworkError = error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+            error == SpeechRecognizer.ERROR_NETWORK ||
+            error == SpeechRecognizer.ERROR_SERVER ||
+            error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED
+        if (!voiceRetriedOnline && !voiceFinishing && offlineNetworkError) {
+            // 设备无离线识别包时离线优先会立刻网络失败，改在线再试一次，
+            // 不让用户误以为麦克风是假的
+            voiceRetriedOnline = true
+            voiceStatus = "正在听…"
+            if (panel == Panel.VOICE) rebuildKeyboard()
+            startListeningInternal(session, recognizer, preferOffline = false)
+            scheduleVoiceWatchdog(session, 30_000L)
+            return
         }
         voiceListening = false
-        if (commitPartial && voicePartial.isNotBlank()) {
+        val finishing = voiceFinishing
+        voiceFinishing = false
+        if (voicePartial.isNotBlank() &&
+            (finishing || error == SpeechRecognizer.ERROR_NO_MATCH ||
+                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        ) {
             commitText(voicePartial)
         }
         voicePartial = ""
+        // 出错后的识别器状态不可靠，销毁它，下次点语音从零创建
+        try {
+            recognizer.destroy()
+        } catch (e: Exception) {
+            // 已销毁，忽略
+        }
+        if (speechRecognizer === recognizer) speechRecognizer = null
+        voiceSession++
+        Toast.makeText(this, VoiceLogic.errorMessage(error), Toast.LENGTH_LONG).show()
         panel = Panel.NONE
         rebuildKeyboard()
         rebuildCandidates()
     }
 
-    private fun cancelVoice() {
+    /**
+     * 看门狗：识别服务挂死、既不回结果也不回错误时到点收尾。
+     * 会话代数已变（已正常结束）则直接返回，保证只收尾一次。
+     */
+    private fun scheduleVoiceWatchdog(session: Int, delayMs: Long) {
+        voiceHandler.postDelayed({
+            if (session != voiceSession) return@postDelayed
+            if (panel != Panel.VOICE && !voiceListening && !voiceFinishing) {
+                return@postDelayed
+            }
+            voiceListening = false
+            voiceFinishing = false
+            if (voicePartial.isNotBlank()) {
+                commitText(voicePartial)
+            } else {
+                Toast.makeText(
+                    this,
+                    VoiceLogic.errorMessage(SpeechRecognizer.ERROR_SPEECH_TIMEOUT),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            voicePartial = ""
+            try {
+                speechRecognizer?.cancel()
+            } catch (e: Exception) {
+                // 识别器已停，忽略
+            }
+            voiceSession++
+            panel = Panel.NONE
+            rebuildKeyboard()
+            rebuildCandidates()
+        }, delayMs)
+    }
+
+    /**
+     * 「完成」/再长按空格：停录后等最终结果（2 秒），等不到才用临时文字上屏。
+     * 代数不变以便 onResults 正常落地，落地或看门狗收尾时自增作废迟到回调，
+     * 临时文字与最终结果不会重复上屏。
+     */
+    private fun finishVoice() {
+        if (voiceFinishing) return
+        if (!voiceListening && panel != Panel.VOICE) return
+        voiceFinishing = true
+        voiceStatus = "识别中…"
+        if (panel == Panel.VOICE) rebuildKeyboard()
+        try {
+            speechRecognizer?.stopListening()
+        } catch (e: Exception) {
+            // 识别器已停，忽略
+        }
+        val session = voiceSession
+        voiceHandler.postDelayed({
+            if (session != voiceSession || !voiceFinishing) return@postDelayed
+            voiceListening = false
+            voiceFinishing = false
+            if (voicePartial.isNotBlank()) commitText(voicePartial)
+            voicePartial = ""
+            voiceSession++
+            panel = Panel.NONE
+            rebuildKeyboard()
+            rebuildCandidates()
+        }, 2_000L)
+    }
+
+    private fun stopVoice(commitPartial: Boolean) {
+        if (commitPartial) finishVoice() else cancelVoice()
+    }
+
+    /** 只作废语音会话（不碰界面），供失焦/切输入框时调用。 */
+    private fun invalidateVoice() {
+        voiceSession++
+        voiceFinishing = false
+        voiceListening = false
+        voicePartial = ""
         try {
             speechRecognizer?.cancel()
         } catch (e: Exception) {
             // 识别器已停，忽略
         }
-        voiceListening = false
-        voicePartial = ""
+    }
+
+    private fun cancelVoice() {
+        invalidateVoice()
         panel = Panel.NONE
         rebuildKeyboard()
         rebuildCandidates()
@@ -2845,7 +2985,7 @@ class ShuxieImeService : InputMethodService() {
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         // 分区：词组在前、单字成段在后（Lee 实机：展开全是词组没单字）
         val ordered = candidates.withIndex().sortedBy {
-            if (it.value.word.length == 1) 1 else 0
+            if (Lexicon.charCount(it.value.word) == 1) 1 else 0
         }.map { it.index to it.value }
         fun sectionHeader(text: String) {
             container.addView(TextView(this).apply {
@@ -2862,7 +3002,7 @@ class ShuxieImeService : InputMethodService() {
         var currentSingle = false
         var used = 0
         ordered.forEach { (index, cand) ->
-            val isSingle = cand.word.length == 1
+            val isSingle = Lexicon.charCount(cand.word) == 1
             if (isSingle != currentSingle && currentRow.isNotEmpty()) {
                 rows += currentSingle to currentRow
                 currentRow = ArrayList()

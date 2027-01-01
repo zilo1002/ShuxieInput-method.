@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.9 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.0 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.9 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.0 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.1.9）：
+按实际代码核实（0.1.2.0）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -187,7 +187,21 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.0 的下一版是 0.1.2.1）。
+
+### [0.1.2.0] — 2027-01-02
+
+- 修复：锁音节与分词路径漏单字——锁音节后旧实现只留前 12 个单字再截断，探针核实漏 31522/50032 条单字（竖等中低频字单独打不出来）。现普通/锁定/分词三条路径一致补齐首音节单字，审计门禁新增全量单字覆盖检查（50357 条单字在全键、九键、锁定路径均漏 0）
+- 改进：左侧拼音列排序——恰好用完已打数字的完整音节排最前，其次较短完整音节按词频，单字母声母最后；打字过程中顺序不再跳来跳去
+- 修复：语音输入——点完成后临时文字与最终结果重复上屏、识别服务挂死卡在正在听、出错后复用识别器假死、切输入框进错框。现停录等最终结果只上屏一次，新增超时看门狗，出错即销毁重建，网络类错误自动改在线重试，失焦作废在途会话
+- 说明：debug 测试构建，未经真机验证
+
+### [0.1.2.0] — 2027-01-02
+
+- Fixed: locked-syllable and segmented paths dropped single characters — after locking a syllable only the first 12 singles survived truncation (probe: 31522/50032 singles missing, e.g. 竖 unreachable alone). All three paths (plain/locked/segmented) now backfill first-syllable singles; the audit gate gained full single-character coverage checks (50357 singles, 0 missing on full-key, 9-key and locked paths)
+- Improved: left syllable column ordering — syllables that exactly consume the typed digits rank first, then shorter full syllables by frequency, initials last; order stays stable while typing
+- Fixed: voice input — interim text and the final result each committed (duplicated text), a hung recognizer stuck on listening, a faulted recognizer reused into a fake-dead state, results landing in the wrong field after switching inputs. Stopping now waits for the final result and commits once, with a timeout watchdog, rebuild-after-error, online retry on network errors, and stale-session invalidation on focus loss
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.9] — 2027-01-02
 
@@ -330,7 +344,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.9 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.0 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -378,7 +392,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.9 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.0 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -398,7 +412,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.1.9):
+Verified against the actual code (0.1.2.0):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -453,7 +467,7 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.1.9 is 0.1.2.0).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.0 is 0.1.2.1).
 
 ### [0.1.1.7] — 2027-01-02
 

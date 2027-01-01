@@ -358,7 +358,7 @@ class PinyinEngine(
         ).take(limit)
         // 单音节输入：该音节全部单字都要可达（展开候选里找得到），
         // 常用字已在前列，生僻字按词频排在后面补齐，不被 60 条上限截掉。
-        if (input in lexicon.syllables) {
+        if (lexicon.singleChars(input).isNotEmpty()) {
             val seen = ranked.map { it.word }.toSet()
             val rest = lexicon.singleChars(input)
                 .filter { it.word !in seen }
@@ -591,7 +591,18 @@ class PinyinEngine(
                 Lexicon.score(e.freq) * 0.75, segments[0]
             )
         }
-        return pool.values.sortedByDescending { it.score }.take(limit)
+        val rankedSep = pool.values.sortedByDescending { it.score }.take(limit)
+        // 首段全部单字可达（与普通路径同一保底，不被 limit 截掉）
+        val seenSep = rankedSep.map { it.word }.toSet()
+        val firstSingles = lexicon.singleChars(segments[0])
+            .filter { it.word !in seenSep }
+            .map {
+                Candidate(
+                    it.word, segments[0].length + 1,
+                    Lexicon.score(it.freq) - 4.0, it.pinyin
+                )
+            }
+        return rankedSep + firstSingles
     }
 
     /**
@@ -614,9 +625,15 @@ class PinyinEngine(
         fun freqOf(syl: String): Int = lexicon.exact(syl).firstOrNull()?.freq ?: 0
         fun isInitialOfLonger(syl: String): Boolean =
             syl.length == 1 && complete.any { it.length > 1 && it.startsWith(syl) }
-        // 全部匹配音节都返回（左列可上下滚动到达），不固定截断 4 个
+        // 全部匹配音节都返回（左列可上下滚动到达），不固定截断 4 个。
+        // 排序（实机反馈左侧拼音乱）：先把恰好用完已打数字的完整音节
+        // （748->shu）放在最前，其次较短完整音节，最后单字母声母；
+        // 组内按词频降序、同频按字母序，顺序稳定可预期。
         return complete.sortedWith(
-            compareByDescending<String> { it.length > 1 }
+            compareByDescending<String> {
+                    Lexicon.t9Code(it).length == remaining.length
+                }
+                .thenByDescending { it.length > 1 }
                 .thenByDescending { isInitialOfLonger(it) }
                 .thenByDescending { freqOf(it) }
                 .thenBy { it }
@@ -802,7 +819,21 @@ class PinyinEngine(
                 Lexicon.score(e.freq) * 0.70, e.pinyin
             )
         }
-        return ensureSingles(pool.values.sortedByDescending { it.score }).take(limit)
+        val rankedLocked =
+            ensureSingles(pool.values.sortedByDescending { it.score }).take(limit)
+        // 首锁定音节全部单字可达（旧版只给前 12 + take(limit) 截断，
+        // 生僻字与中频字大量打不出来，与普通路径同一保底）
+        val seenLocked = rankedLocked.map { it.word }.toSet()
+        val firstSyl = locked.first()
+        val restLockedSingles = lexicon.singleChars(firstSyl)
+            .filter { it.word !in seenLocked }
+            .map {
+                Candidate(
+                    it.word, firstSyl.length,
+                    Lexicon.score(it.freq) - 4.0, it.pinyin
+                )
+            }
+        return rankedLocked + restLockedSingles
     }
 
     /**
@@ -890,7 +921,18 @@ class PinyinEngine(
         for ((word, py, score) in combos) {
             offer(word, digits.length, sentenceScore(score, segments.size) + 6.0, py)
         }
-        return pool.values.sortedByDescending { it.score }.take(limit)
+        val rankedT9Sep = pool.values.sortedByDescending { it.score }.take(limit)
+        // 首段全部单字可达（与普通九键路径同一保底）
+        val seenT9Sep = rankedT9Sep.map { it.word }.toSet()
+        val firstT9Singles = lexicon.singleCharsByT9(segments[0])
+            .filter { it.word !in seenT9Sep }
+            .map {
+                Candidate(
+                    it.word, segments[0].length,
+                    Lexicon.score(it.freq) - 4.0, it.pinyin
+                )
+            }
+        return rankedT9Sep + firstT9Singles
     }
 
     /** 九键连拼：DP 把数字串切成精确词段，返回整句候选与首词候选。 */
