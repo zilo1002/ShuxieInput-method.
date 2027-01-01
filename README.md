@@ -21,6 +21,7 @@
 - [技术栈](#-技术栈)
 - [项目结构](#-项目结构)
 - [版本历史](#-版本历史)
+- [安全问题报告](#-安全问题报告)
 - [参与贡献](#-参与贡献)
 - [反馈](#-反馈)
 
@@ -167,6 +168,10 @@ ShuxieInput-method./
 
 - 新增：项目定位、第一版范围与后续路线图（需求规划阶段）
 
+## 🛡 安全问题报告
+
+发现安全漏洞，请通过 [GitHub 私密漏洞报告](https://github.com/zilo1002/ShuxieInput-method./security/advisories/new) 私下联系。请勿公开提交漏洞细节。
+
 ## 🤝 参与贡献
 
 欢迎提交 Issue 与 Pull Request。当前处于需求规划阶段，功能建议与词库来源建议尤其欢迎。
@@ -207,6 +212,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 - [Tech Stack](#-tech-stack)
 - [Project Structure](#-project-structure)
 - [Version History](#-version-history)
+- [Security](#-security)
 - [Contributing](#-contributing)
 - [Feedback](#-feedback)
 
@@ -293,6 +299,10 @@ ShuxieInput-method./
 ### [Unreleased]
 
 - Added: project positioning, version 1 scope, and roadmap (planning stage)
+
+## 🛡 Security
+
+To report a security vulnerability, please contact us privately via [GitHub private vulnerability reporting](https://github.com/zilo1002/ShuxieInput-method./security/advisories/new). Do not disclose vulnerability details publicly.
 
 ## 🤝 Contributing
 
