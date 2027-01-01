@@ -10,6 +10,11 @@ import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -33,6 +38,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.zilo1002.shuxie.MainActivity
+import com.zilo1002.shuxie.data.EmojiData
 import com.zilo1002.shuxie.data.KeyboardChoice
 import com.zilo1002.shuxie.data.KeyboardMode
 import com.zilo1002.shuxie.data.KeyboardSelect
@@ -41,6 +47,7 @@ import com.zilo1002.shuxie.data.LangSwitch
 import com.zilo1002.shuxie.data.Settings
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Candidate
+import com.zilo1002.shuxie.engine.ComposingEdit
 import com.zilo1002.shuxie.engine.ComposingCommit
 import com.zilo1002.shuxie.engine.Hangul
 import com.zilo1002.shuxie.engine.Kana
@@ -89,6 +96,17 @@ class ShuxieImeService : InputMethodService() {
     private var noSuggestions = false
     private var currentPackage: String? = null
     private var panel: Panel = Panel.NONE
+    private var emojiCategory: String = "笑脸"
+    private var clipCategory: String = "全部"
+    // 组字拼音点选编辑：选中的音节段与「首字替换」标记
+    private var editSegment: ComposingEdit.Segment? = null
+    private var editFresh: Boolean = false
+    // 语音识别状态
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var voiceListening: Boolean = false
+    private var voicePartial: String = ""
+    private var voiceStatus: String = ""
+    private var voiceStartedAt: Long = 0L
 
     // 九键音节筛选锁定与分词隔断（组字状态的一部分，清空组字时一并清）
     private var lockedSyllables: List<String> = emptyList()
@@ -102,7 +120,7 @@ class ShuxieImeService : InputMethodService() {
     private var bubblePopup: PopupWindow? = null
 
     private enum class Panel {
-        NONE, TOOLBOX, PHRASES, EMOJI, SYMBOLS, CANDIDATES, ADJUST,
+        NONE, TOOLBOX, PHRASES, EMOJI, SYMBOLS, CANDIDATES, ADJUST, VOICE,
         TOOLBAR_CUSTOM, MORE, LANG, KEYBOARDS
     }
 
@@ -129,7 +147,8 @@ class ShuxieImeService : InputMethodService() {
                 val lex = Lexicon.load(
                     assets.open("lexicon.tsv"),
                     assets.open("boost.tsv"),
-                    assets.open("syllables.txt").bufferedReader().readText()
+                    assets.open("syllables.txt").bufferedReader().readText(),
+                    assets.open("cedict.tsv")
                 )
                 lexicon = lex
                 engine = PinyinEngine(lex, store)
@@ -146,6 +165,7 @@ class ShuxieImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        speechRecognizer?.destroy()
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         super.onDestroy()
     }
@@ -278,12 +298,12 @@ class ShuxieImeService : InputMethodService() {
 
     private fun toolbarLabel(id: String): String = when (id) {
         "toolbox" -> "☰"
-        "phrases" -> "常用语"
+        "phrases" -> "💬"
         "emoji" -> "😀"
         "keyboard" -> "⌨"
         "lang" -> LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang)
         "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键" else "全键"
-        "clipboard" -> "剪贴"
+        "clipboard" -> "📋"
         "symbols" -> "符"
         "settings" -> "⚙"
         else -> id
@@ -291,7 +311,7 @@ class ShuxieImeService : InputMethodService() {
 
     private fun toolbarDesc(id: String): String = when (id) {
         "toolbox" -> "工具箱"
-        "phrases" -> "常用语"
+        "phrases" -> "💬"
         "emoji" -> "表情"
         "keyboard" -> "键盘选择"
         "lang" -> "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘"
@@ -329,7 +349,10 @@ class ShuxieImeService : InputMethodService() {
         val row = toolbarRow ?: return
         row.removeAllViews()
         row.setBackgroundColor(skin().bg)
+        // 语言切换在键盘下边中/英键，工具栏不再放语言胶囊；
+        // 右上角固定关闭键盘（搜狗等正常输入法惯例）。
         val items = settings.toolbarItems.ifEmpty { Settings.DEFAULT_TOOLBAR }
+            .filter { it != "lang" }
         for (id in items) {
             val prominent = id == "lang" || id == "mode" || id == "keyboard"
             val btn = TextView(this).apply {
@@ -365,6 +388,22 @@ class ShuxieImeService : InputMethodService() {
             if (prominent) lp.setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
             row.addView(btn, lp)
         }
+        // 语音入口（第二入口；主入口是长按空格）
+        row.addView(TextView(this).apply {
+            text = "🎤"
+            textSize = 16f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
+            isClickable = true
+            contentDescription = "语音输入"
+            setOnClickListener { feedback(); startVoice() }
+        }, LinearLayout.LayoutParams(dp(48f), dp(42f)).apply {
+            setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
+        })
+        row.addView(closeKeyboardButton(), LinearLayout.LayoutParams(
+            dp(48f), dp(42f)
+        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
     }
 
     private fun onToolbar(id: String) {
@@ -387,6 +426,35 @@ class ShuxieImeService : InputMethodService() {
     private fun togglePanel(p: Panel) {
         panel = if (panel == p) Panel.NONE else p
         rebuildKeyboard()
+        // 面板切换后顶部栏状态（候选栏/工具栏/展开收起）必须同步刷新，
+        // 否则点 ∨ 打开展开面板后顶部还停留在旧状态，看起来像没反应。
+        rebuildCandidates()
+    }
+
+    /** 右上角关闭/收起键盘（正常输入法惯例位置）。 */
+    private fun closeKeyboardButton(): TextView = TextView(this).apply {
+        text = "⌄"
+        textSize = 20f
+        setTextColor(skin().toolbarText)
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
+        isClickable = true
+        contentDescription = "关闭键盘"
+        setOnClickListener { feedback(); requestHideSelf(0) }
+    }
+
+    /** 工具箱下拉入口（候选栏最左，组字时也不能消失）。 */
+    private fun toolboxButton(): TextView = TextView(this).apply {
+        text = "☰"
+        textSize = 17f
+        setTextColor(skin().toolbarText)
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
+        isClickable = true
+        contentDescription = "工具箱下拉"
+        setOnClickListener { feedback(); togglePanel(Panel.TOOLBOX) }
     }
 
     /** 点按中/英键：中文与上次外语一键互切，不再五种轮换。 */
@@ -426,12 +494,14 @@ class ShuxieImeService : InputMethodService() {
 
     private fun rebuildCandidates() {
         val row = candidateRow ?: return
-        // 候选栏与工具栏共用一行高度：有组字/候选时显示候选栏，否则显示工具栏，
-        // 避免空候选留白、键盘被顶高。
-        val showCandidates = panel == Panel.NONE &&
-            (candidates.isNotEmpty() || displayComposing().isNotEmpty())
-        row.visibility = if (showCandidates) View.VISIBLE else View.GONE
-        toolbarRow?.visibility = if (showCandidates) View.GONE else View.VISIBLE
+        // 候选栏与工具栏共用一行高度：有组字/候选时显示候选栏，否则显示工具栏。
+        // 组字时工具箱下拉入口保留在候选栏最左，右上角关闭键盘恒在，
+        // 候选展开与关闭键盘分开（展开是文字胶囊，关闭是 ⌄ 图标）。
+        val bar = DropdownLogic.barState(
+            panel.name, candidates.isNotEmpty(), displayComposing().isNotEmpty()
+        )
+        row.visibility = if (bar.showCandidateBar) View.VISIBLE else View.GONE
+        toolbarRow?.visibility = if (bar.showToolbar) View.VISIBLE else View.GONE
         row.removeAllViews()
         row.setBackgroundColor(skin().bg)
         composingLabel?.visibility = View.GONE
@@ -449,23 +519,85 @@ class ShuxieImeService : InputMethodService() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12f), 0, dp(12f), 0)
             }
+            row.addView(toolboxButton(), LinearLayout.LayoutParams(
+                dp(44f), ViewGroup.LayoutParams.MATCH_PARENT
+            ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
             row.addView(hint, LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
             ))
+            row.addView(closeKeyboardButton(), LinearLayout.LayoutParams(
+                dp(48f), ViewGroup.LayoutParams.MATCH_PARENT
+            ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
             return
         }
+        row.addView(toolboxButton(), LinearLayout.LayoutParams(
+            dp(44f), ViewGroup.LayoutParams.MATCH_PARENT
+        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
         if (composingText.isNotEmpty()) {
-            val comp = TextView(this).apply {
-                text = composingText
-                textSize = 14f * settings.fontScale
-                setTextColor(skin().accent)
-                gravity = Gravity.CENTER_VERTICAL
-                maxLines = 1
-                setSingleLine(true)
-                setPadding(dp(12f), 0, dp(4f), 0)
-                contentDescription = "组字 $composingText"
+            // 组字拼音按音节段显示、每段可点选编辑（说错拼音点该段改，
+            // 不必整串删掉重打）；选中段高亮，打字替换该段。
+            val chips = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
             }
-            row.addView(comp, LinearLayout.LayoutParams(
+            val eng = engine
+            val top = candidates.firstOrNull()
+            val syllables = when {
+                settings.lang != Lang.ZH || eng == null ->
+                    listOf(composingText)
+                settings.keyboardMode == KeyboardMode.NINE ->
+                    if (top == null || top.pinyin.isEmpty()) listOf(composing)
+                    else eng.displaySyllables(top.pinyin, top)
+                composing.contains('\'') -> composing.split('\'')
+                else -> eng.displaySyllables(composing, top)
+            }
+            val segments = if (settings.lang == Lang.ZH) {
+                ComposingEdit.segments(composing, syllables)
+            } else {
+                listOf(ComposingEdit.Segment(0, composing.length, composing))
+            }
+            segments.forEachIndexed { index, seg ->
+                val selected = editSegment?.start == seg.start &&
+                    editSegment?.end == seg.end
+                val chip = TextView(this).apply {
+                    text = syllables.getOrNull(index) ?: seg.text
+                    textSize = 14f * settings.fontScale
+                    if (selected) setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(if (selected) Color.WHITE else skin().accent)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setSingleLine(true)
+                    includeFontPadding = false
+                    setPadding(dp(5f), 0, dp(5f), 0)
+                    background = pressedBackground(
+                        if (selected) skin().accent else skin().bg, dp(8f).toFloat()
+                    )
+                    isClickable = settings.lang == Lang.ZH
+                    contentDescription =
+                        "拼音段 ${syllables.getOrNull(index) ?: seg.text}，点选改拼音"
+                    setOnClickListener {
+                        feedback()
+                        editSegment = seg
+                        editFresh = true
+                        rebuildCandidates()
+                    }
+                }
+                chips.addView(chip, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply { setMargins(dp(1f), dp(6f), dp(1f), dp(6f)) })
+                if (index < segments.size - 1) {
+                    chips.addView(TextView(this).apply {
+                        text = "'"
+                        textSize = 14f * settings.fontScale
+                        setTextColor(skin().toolbarText)
+                        gravity = Gravity.CENTER
+                    }, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    ))
+                }
+            }
+            row.addView(chips, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
         }
@@ -473,7 +605,7 @@ class ShuxieImeService : InputMethodService() {
             isHorizontalScrollBarEnabled = false
         }
         val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        candidates.take(30).forEachIndexed { index, cand ->
+        candidates.take(60).forEachIndexed { index, cand ->
             val tv = TextView(this).apply {
                 text = cand.word
                 textSize = (if (index == 0) 19f else 17f) * settings.fontScale
@@ -498,19 +630,27 @@ class ShuxieImeService : InputMethodService() {
         row.addView(scroll, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
         ))
+        // 候选展开：文字胶囊，与右上角关闭键盘 ⌄ 明确区分、互不误触
         val expand = TextView(this).apply {
-            text = "∨"
-            textSize = 18f
-            setTextColor(skin().toolbarText)
+            text = bar.expandLabel ?: "展开∨"
+            textSize = 14f * settings.fontScale
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(skin().funcKeyText)
             gravity = Gravity.CENTER
-            setPadding(dp(14f), 0, dp(14f), 0)
+            includeFontPadding = false
+            setPadding(dp(10f), 0, dp(10f), 0)
+            background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
             isClickable = true
-            contentDescription = "展开候选"
-            setOnClickListener { togglePanel(Panel.CANDIDATES) }
+            contentDescription =
+                if (panel == Panel.CANDIDATES) "收起候选" else "展开全部候选"
+            setOnClickListener { feedback(); togglePanel(Panel.CANDIDATES) }
         }
         row.addView(expand, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ))
+        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
+        row.addView(closeKeyboardButton(), LinearLayout.LayoutParams(
+            dp(48f), ViewGroup.LayoutParams.MATCH_PARENT
+        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
     }
 
     private fun candidateMenu(cand: Candidate) {
@@ -537,11 +677,8 @@ class ShuxieImeService : InputMethodService() {
                 val top = candidates.firstOrNull()
                 if (top == null || top.pinyin.isEmpty()) composing
                 else {
-                    val seg = engine?.segment(top.pinyin)
-                    val py = seg?.let {
-                        (it.syllables + listOf(it.partial).filter { p -> p.isNotEmpty() })
-                            .joinToString("'")
-                    } ?: top.pinyin
+                    val py = engine?.displaySyllables(top.pinyin, top)
+                        ?.joinToString("'") ?: top.pinyin
                     val rest = composing.drop(
                         top.consumed.coerceIn(0, composing.length)
                     )
@@ -550,10 +687,9 @@ class ShuxieImeService : InputMethodService() {
             } else if (composing.contains('\'')) {
                 // 分词隔断原样显示：xi'an
                 composing
-            } else engine?.segment(composing)?.let {
-                (it.syllables + listOf(it.partial).filter { p -> p.isNotEmpty() })
-                    .joinToString("'")
-            } ?: composing
+            } else engine?.displaySyllables(
+                composing, candidates.firstOrNull()
+            )?.joinToString("'") ?: composing
         }
         Lang.JA -> Kana.convert(composing).let { it.kana + it.rest }
         Lang.KO -> hangulState.display()
@@ -633,6 +769,7 @@ class ShuxieImeService : InputMethodService() {
 
     private fun clearComposing(commit: Boolean) {
         if (commit) commitComposingRaw()
+        editSegment = null
         composing = ""
         lockedSyllables = emptyList()
         nineSeparators = emptySet()
@@ -651,6 +788,7 @@ class ShuxieImeService : InputMethodService() {
             else -> composing
         }
         composing = ""
+        editSegment = null
         lockedSyllables = emptyList()
         nineSeparators = emptySet()
         hangulState = Hangul.State()
@@ -693,6 +831,7 @@ class ShuxieImeService : InputMethodService() {
             composing = ""
             if (!capsLock) shiftOn = false
         }
+        editSegment = null
         val wasCandidatesPanel = panel == Panel.CANDIDATES
         val shiftChanged = (settings.lang == Lang.EN || settings.lang == Lang.DE) &&
             shiftWasOn && !capsLock
@@ -744,6 +883,16 @@ class ShuxieImeService : InputMethodService() {
                 hangulState = Hangul.backspace(hangulState) ?: Hangul.State()
                 updateComposing()
             }
+            composing.isNotEmpty() && editSegment != null -> {
+                val (next, newSeg) =
+                    ComposingEdit.backspaceInSegment(composing, editSegment!!)
+                composing = next
+                editSegment = if (newSeg.end > newSeg.start) newSeg else null
+                editFresh = false
+                lockedSyllables = T9Filter.pruneLocks(composing, lockedSyllables)
+                nineSeparators = SeparatorInput.pruneNine(nineSeparators, composing.length)
+                updateComposing()
+            }
             composing.isNotEmpty() -> {
                 composing = composing.dropLast(1)
                 lockedSyllables = T9Filter.pruneLocks(composing, lockedSyllables)
@@ -776,14 +925,39 @@ class ShuxieImeService : InputMethodService() {
             }
             settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE -> {
                 if (ch.isDigit()) {
-                    // 点按数字键只进组合态出候选，绝不直接上屏数字
-                    composing = T9Input.onDigit(composing, ch).composing
+                    // 点按数字键只进组合态出候选，绝不直接上屏数字；
+                    // 点选了拼音段时，打字替换该段。
+                    val seg = editSegment
+                    if (seg != null) {
+                        val replacement =
+                            if (editFresh) ch.toString() else seg.text + ch
+                        val (next, newSeg) =
+                            ComposingEdit.replace(composing, seg, replacement)
+                        composing = next
+                        editSegment = newSeg
+                        editFresh = false
+                        lockedSyllables = emptyList()
+                        nineSeparators = emptySet()
+                    } else {
+                        composing = T9Input.onDigit(composing, ch).composing
+                    }
                     updateComposing()
                 } else commitText(ch.toString())
             }
             settings.lang == Lang.ZH -> {
                 if (ch in 'a'..'z') {
-                    composing += ch
+                    val seg = editSegment
+                    if (seg != null) {
+                        val replacement =
+                            if (editFresh) ch.toString() else seg.text + ch
+                        val (next, newSeg) =
+                            ComposingEdit.replace(composing, seg, replacement)
+                        composing = next
+                        editSegment = newSeg
+                        editFresh = false
+                    } else {
+                        composing += ch
+                    }
                     updateComposing()
                 } else {
                     commitComposingRaw()
@@ -913,7 +1087,7 @@ startDeleteRepeat()
 true
 }
 }
-val isSpace = key.desc == "空格" || key.label.startsWith("空格") || key.label == "␣"
+val isSpace = key.desc.startsWith("空格") || key.label.startsWith("空格") || key.label.startsWith("␣")
 var startX = 0f
 var moved = 0
 setOnTouchListener { view, event ->
@@ -1070,6 +1244,7 @@ Panel.TOOLBAR_CUSTOM -> buildToolbarCustomPanel(area)
 Panel.MORE -> buildMorePanel(area)
 Panel.LANG -> buildLangPanel(area)
 Panel.KEYBOARDS -> buildKeyboardsPanel(area)
+Panel.VOICE -> buildVoicePanel(area)
 Panel.NONE -> buildKeys(area)
 }
 }
@@ -1173,8 +1348,10 @@ longAction = { panel = Panel.LANG; rebuildKeyboard() }
 ) { toggleLang() }
 keys += Key(punct[0].first, weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[2], func = true) { onPunctuation(punct[0].second)}
 keys += Key(
-if (settings.lang == Lang.ZH) "空格" else "␣",
-weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[3], desc = "空格"
+if (settings.lang == Lang.ZH) "空格 🎤" else "␣ 🎤",
+weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[3],
+desc = "空格，点按选词，长按语音输入，滑动移光标",
+longAction = { startVoice() }
 ) { onSpace()}
 keys += Key(punct[1].first, weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[4], func = true) { onPunctuation(punct[1].second)}
 keys += Key("↵", weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[5], func = true) { onEnter()}
@@ -1259,7 +1436,10 @@ val col2 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[2])
 columnKey(col2, nineKey('2', "ABC"))
 columnKey(col2, nineKey('5', "JKL"))
 columnKey(col2, nineKey('8', "TUV"))
-columnKey(col2, Key("␣", sub = "0", desc = "空格") { onSpace() })
+columnKey(col2, Key(
+"␣🎤", sub = "0", desc = "空格，点按选词，长按语音输入，滑动移光标",
+longAction = { startVoice() }
+) { onSpace() })
 
 // 3/6/9/中英 列
 val col3 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[3])
@@ -1361,24 +1541,92 @@ updateComposing()
 }
 
 private fun buildNumericKeys(area: LinearLayout) {
-val rows = listOf("123", "456", "789", ".0⌫")
-for (rowStr in rows) {
-addRow(area, rowStr.map { ch ->
-if (ch == '⌫') Key("⌫", func = true) { onDelete() }
-else Key(ch.toString(), bubble = ch.toString()) {
-feedback(); commitText(ch.toString())
-}
-} + listOf(Key("↵", func = true) { onEnter() }))
-}
-if (numericPage && !numericMode) {
-addRow(area, listOf(
-Key("返回", weight = 1.5f, func = true) {
-feedback(); numericPage = false; rebuildKeyboard()
-},
-Key("空格", weight = 4f, desc = "空格") { onSpace() },
-Key("⌫", weight = 1.5f, func = true) { onDelete() }
+// 搜狗式数字键盘 5 列网格（与九键同几何 0.9/1/1/1/1.1，平均整齐）：
+// 左符号列（， 。 ？ ！跨行均分）| 1/4/7/符 | 2/5/8/返回 | 3/6/9/0空格 | 删除/./回车（跨2行）
+val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+fun column(weight: Float): LinearLayout {
+val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+columns.addView(col, LinearLayout.LayoutParams(
+0, ViewGroup.LayoutParams.WRAP_CONTENT, weight
 ))
+return col
 }
+fun columnKey(col: LinearLayout, key: Key, rows: Int = 1): TextView {
+val view = keyView(key, rows)
+view.layoutParams = LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(rows)
+).apply { setMargins(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f)) }
+col.addView(view)
+return view
+}
+fun digitKey(d: Char) = Key(d.toString(), bubble = d.toString()) {
+feedback(); commitText(d.toString())
+}
+// 左符号列
+val leftCol = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[0])
+val leftInner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+leftInner.layoutParams = LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(3) + dp(KeyboardGeometry.GAP_DP)
+).apply { setMargins(dp(2.5f), 0, dp(2.5f), 0) }
+leftCol.addView(leftInner)
+listOf("，", "。", "？", "！").forEach { punct ->
+leftInner.addView(TextView(this).apply {
+text = punct
+textSize = 16f * settings.fontScale
+setTextColor(skin().funcKeyText)
+gravity = Gravity.CENTER
+includeFontPadding = false
+background = pressedBackground(
+skin().funcKeyBg, dp(KeyboardGeometry.KEY_CORNER_DP).toFloat()
+)
+isClickable = true
+contentDescription = "标点 $punct"
+setOnClickListener { onPunctuation(punct) }
+}, LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) })
+}
+columnKey(leftCol, Key("符", func = true, desc = "符号") {
+feedback(); symbolsPage = true; rebuildKeyboard()
+})
+// 1/4/7/返回列（系统数字框无返回时底键为空格左段的标点）
+val col1 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[1])
+columnKey(col1, digitKey('1'))
+columnKey(col1, digitKey('4'))
+columnKey(col1, digitKey('7'))
+if (numericPage && !numericMode) {
+columnKey(col1, Key("返回", func = true, desc = "返回拼音键盘") {
+feedback(); numericPage = false; rebuildKeyboard()
+})
+} else {
+columnKey(col1, Key("-", func = true, desc = "减号") {
+feedback(); commitText("-")
+})
+}
+// 2/5/8/0 列
+val col2 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[2])
+columnKey(col2, digitKey('2'))
+columnKey(col2, digitKey('5'))
+columnKey(col2, digitKey('8'))
+columnKey(col2, digitKey('0'))
+// 3/6/9/空格列
+val col3 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[3])
+columnKey(col3, digitKey('3'))
+columnKey(col3, digitKey('6'))
+columnKey(col3, digitKey('9'))
+columnKey(col3, Key(
+"空格 🎤", func = true,
+desc = "空格，长按语音输入",
+longAction = { startVoice() }
+) { onSpace() })
+// 右功能列：删除 / . / 回车（跨 2 行，只一个回车）
+val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
+columnKey(col4, Key("⌫", func = true, desc = "删除") { onDelete() })
+columnKey(col4, Key(".", func = true, desc = "小数点") {
+feedback(); commitText(".")
+})
+columnKey(col4, Key("↵", func = true, desc = "回车") { onEnter() }, rows = 2)
+area.addView(columns, matchWrap())
 }
 
 private fun buildSymbolKeys(area: LinearLayout) {
@@ -1416,13 +1664,13 @@ setPadding(dp(14f), dp(10f), dp(14f), dp(6f))
 }
 row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 val back = TextView(this).apply {
-text = "返回键盘"
+text = if (panel == Panel.CANDIDATES) "∧ 收起" else "返回键盘"
 textSize = 14f * settings.fontScale
 setTextColor(skin().accent)
 gravity = Gravity.CENTER
 setPadding(dp(14f), dp(10f), dp(14f), dp(6f))
 isClickable = true
-setOnClickListener { panel = Panel.NONE; rebuildKeyboard()}
+setOnClickListener { panel = Panel.NONE; rebuildKeyboard(); rebuildCandidates()}
 }
 row.addView(back)
 area.addView(row, matchWrap())
@@ -1441,9 +1689,20 @@ val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
 chunk.forEach { (label, action) ->
 val btn = TextView(this).apply {
 text = label
-textSize = 15f * settings.fontScale
+// 图标+文字两行（工具箱）或单行短标签；绝不竖排断行挤成一团
+textSize = (when {
+label.contains("\n") -> 13f
+label.length > 6 -> 13f
+label.length > 4 -> 14f
+else -> 15f
+}) * settings.fontScale
 setTextColor(skin().keyText)
 gravity = Gravity.CENTER
+maxLines = 2
+setSingleLine(false)
+ellipsize = android.text.TextUtils.TruncateAt.END
+includeFontPadding = false
+setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
 background = pressedBackground(skin().keyBg, dp(10f).toFloat())
 isClickable = true
 contentDescription = label
@@ -1467,37 +1726,49 @@ ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp * 4 + 24)
 
 private fun buildToolbox(area: LinearLayout) {
 panelTitle(area, "工具箱")
-val items = listOf<Pair<String, () -> Unit>>(
-"键盘调节" to { panel = Panel.ADJUST; rebuildKeyboard()},
-"抬高 ${settings.raiseDp}" to {
+// 项目顺序由 DropdownLogic.TOOLBOX_LABELS 定（更多设置在最后），
+// 动态状态（抬高数值/单手/夜间/繁体/皮肤名）拼在标签后面显示。
+val actions = mapOf<String, Pair<String, () -> Unit>>(
+"键盘调节" to ("键盘调节" to { panel = Panel.ADJUST; rebuildKeyboard()}),
+"抬高" to ("抬高 ${settings.raiseDp}" to {
 settings.raiseDp = when (settings.raiseDp) {
 0 -> 14; 14 -> 28; 28 -> 42; else -> 0
 }
 store.saveSettings(settings); rebuildAll()
-},
-"按键反馈" to { panel = Panel.MORE; rebuildKeyboard()},
-"单手 ${when (settings.oneHand) { 1 -> "左"; 2 -> "右"; else -> "关"}}" to {
+}),
+"按键反馈" to ("按键反馈" to { panel = Panel.MORE; rebuildKeyboard()}),
+"单手" to ("单手 ${when (settings.oneHand) { 1 -> "左"; 2 -> "右"; else -> "关"}}" to {
 settings.oneHand = (settings.oneHand + 1) % 3
 store.saveSettings(settings); rebuildAll()
-},
-"夜间 ${if (settings.nightMode) "开" else "关"}" to {
-settings.nightMode =!settings.nightMode
+}),
+"夜间" to ("夜间 ${if (settings.nightMode) "开" else "关"}" to {
+settings.nightMode = !settings.nightMode
 store.saveSettings(settings); rebuildAll()
-},
-"繁体 ${if (settings.traditional) "开" else "关"}" to {
-settings.traditional =!settings.traditional
+}),
+"繁体" to ("繁体 ${if (settings.traditional) "开" else "关"}" to {
+settings.traditional = !settings.traditional
 store.saveSettings(settings); rebuildKeyboard()
-},
-"皮肤 ${Skins.ALL[settings.skin.coerceIn(0, Skins.ALL.size - 1)].name}" to {
+}),
+"皮肤" to ("皮肤 ${Skins.ALL[settings.skin.coerceIn(0, Skins.ALL.size - 1)].name}" to {
 settings.skin = (settings.skin + 1) % Skins.ALL.size
 settings.nightMode = false
 store.saveSettings(settings); rebuildAll()
-},
-"定制工具栏" to { panel = Panel.TOOLBAR_CUSTOM; rebuildKeyboard()},
-"帮助与反馈" to { openMain()},
-"更多设置" to { panel = Panel.MORE; rebuildKeyboard()}
+}),
+"定制工具栏" to ("定制工具栏" to { panel = Panel.TOOLBAR_CUSTOM; rebuildKeyboard()}),
+"帮助与反馈" to ("帮助与反馈" to { openMain()}),
+"更多设置" to ("更多设置" to { panel = Panel.MORE; rebuildKeyboard()})
 )
-gridButtons(area, items, columns = 4)
+val icons = mapOf(
+"键盘调节" to "⌨️", "抬高" to "⬆️", "按键反馈" to "🔔", "单手" to "🤚",
+"夜间" to "🌙", "繁体" to "繁", "皮肤" to "🎨", "定制工具栏" to "🧰",
+"帮助与反馈" to "💡", "更多设置" to "⚙️"
+)
+val items = DropdownLogic.TOOLBOX_LABELS.mapNotNull { label ->
+actions[label]?.let { (text, action) ->
+"${icons[label] ?: "•"}\n$text" to action
+}
+}
+gridButtons(area, items, columns = 4, heightDp = 64f)
 }
 
 private fun buildAdjustPanel(area: LinearLayout) {
@@ -1563,7 +1834,7 @@ toggle("模糊 an/ang", f.anAng) { settings.fuzzy = f.copy(anAng =!f.anAng)},
 toggle("模糊 f/h", f.fH) { settings.fuzzy = f.copy(fH =!f.fH)},
 "打开舒写设置" to { openMain()}
 )
-gridButtons(area, items, columns = 3)
+gridButtons(area, items, columns = 2, heightDp = 52f)
 }
 
 private fun buildToolbarCustomPanel(area: LinearLayout) {
@@ -1742,6 +2013,40 @@ setPadding(dp(14f), dp(8f), dp(14f), dp(10f))
 
 private fun buildPhrasesPanel(area: LinearLayout) {
 panelTitle(area, "常用语 · 剪贴板")
+// 剪贴板分类标签（搜狗式）：全部/网址/电话/邮箱/地址 + 编辑入口
+val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+for (cat in listOf("全部", "网址", "电话", "邮箱", "地址")) {
+val selected = cat == clipCategory
+tabRow.addView(TextView(this).apply {
+text = cat
+textSize = 14f * settings.fontScale
+if (selected) setTypeface(typeface, Typeface.BOLD)
+setTextColor(if (selected) Color.WHITE else skin().toolbarText)
+gravity = Gravity.CENTER
+includeFontPadding = false
+background = pressedBackground(
+if (selected) skin().accent else skin().funcKeyBg, dp(14f).toFloat()
+)
+isClickable = true
+contentDescription = "剪贴板分类 $cat"
+setOnClickListener { feedback(); clipCategory = cat; rebuildKeyboard() }
+}, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
+setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
+})
+}
+tabRow.addView(TextView(this).apply {
+text = "✏️ 编辑"
+textSize = 14f * settings.fontScale
+setTextColor(skin().accent)
+gravity = Gravity.CENTER
+includeFontPadding = false
+isClickable = true
+contentDescription = "编辑常用语与剪贴板"
+setOnClickListener { feedback(); openMain() }
+}, LinearLayout.LayoutParams(0, dp(36f), 1.2f).apply {
+setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
+})
+area.addView(tabRow, matchWrap())
 val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
 
 fun column(title: String, rows: List<Pair<String, () -> Unit>>,
@@ -1768,6 +2073,8 @@ inner.addView(TextView(this).apply {
 text = label
 textSize = 15f * settings.fontScale
 setTextColor(skin().keyText)
+maxLines = 2
+ellipsize = android.text.TextUtils.TruncateAt.END
 setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
 background = GradientDrawable().apply {
 cornerRadius = dp(8f).toFloat()
@@ -1802,7 +2109,17 @@ panel = Panel.NONE
 rebuildKeyboard()
 }
 }
-val clipRows = store.clipboard().map { clip ->
+val clipRows = store.clipboard().filter { clip ->
+when (clipCategory) {
+"网址" -> clip.text.contains("http") || clip.text.contains("www.")
+"电话" -> clip.text.count { it.isDigit() } >= 7 &&
+clip.text.all { it.isDigit() || it in "+-() " }
+"邮箱" -> clip.text.contains("@") && clip.text.contains(".")
+"地址" -> listOf("省", "市", "区", "路", "街", "号", "栋", "室")
+.count { clip.text.contains(it) } >= 2
+else -> true
+}
+}.map { clip ->
 (if (clip.pinned) "📌 " else "") + clip.text to {
 commitComposingRaw()
 commitText(clip.text)
@@ -1833,15 +2150,59 @@ area.addView(columns, matchWrap())
 private fun buildEmojiPanel(area: LinearLayout) {
 panelTitle(area, "表情")
 val recent = store.recentEmoji()
-val all = (recent + EMOJI).distinct()
-val items = all.map { emoji ->
+val categories = buildList {
+if (recent.isNotEmpty()) add(EmojiData.Category("最近", recent))
+addAll(EmojiData.categories)
+}
+if (categories.none { it.label == emojiCategory }) {
+emojiCategory = categories.first().label
+}
+// 分类标签行：横滑切换，当前分类强调色高亮
+val tabScroll = HorizontalScrollView(this).apply {
+isHorizontalScrollBarEnabled = false
+}
+val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+for (cat in categories) {
+val selected = cat.label == emojiCategory
+tabRow.addView(TextView(this).apply {
+text = cat.label
+textSize = 14f * settings.fontScale
+if (selected) setTypeface(typeface, Typeface.BOLD)
+setTextColor(if (selected) Color.WHITE else skin().toolbarText)
+gravity = Gravity.CENTER
+includeFontPadding = false
+setPadding(dp(14f), 0, dp(14f), 0)
+background = pressedBackground(
+if (selected) skin().accent else skin().funcKeyBg, dp(14f).toFloat()
+)
+isClickable = true
+contentDescription = "表情分类 ${cat.label}"
+setOnClickListener {
+feedback(); emojiCategory = cat.label; rebuildKeyboard()
+}
+val lp = LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)
+)
+lp.setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
+layoutParams = lp
+})
+}
+tabScroll.addView(tabRow)
+area.addView(tabScroll, matchWrap())
+val current = categories.first { it.label == emojiCategory }
+val items = current.items.map { emoji ->
 emoji to {
 commitComposingRaw()
 commitText(emoji)
 if (!settings.incognito) store.addRecentEmoji(emoji)
 }
 }
-gridButtons(area, items, columns = 8, heightDp = 48f)
+// 颜文字较宽，用 4 列；普通表情 8 列网格滚动
+gridButtons(
+area, items,
+columns = if (current.label == "颜文字") 4 else 8,
+heightDp = 48f
+)
 }
 
 private fun buildSymbolsPanel(area: LinearLayout) {
@@ -1851,6 +2212,180 @@ val items = symbols.map { ch ->
 ch.toString() to { onPunctuation(ch.toString())}
 }
 gridButtons(area, items, columns = 8, heightDp = 48f)
+}
+
+
+// ---------------- 语音输入 ----------------
+
+/**
+ * 语音输入：系统 SpeechRecognizer，优先离线（EXTRA_PREFER_OFFLINE），
+ * 中文优先、跟随当前语言。入口：长按空格（主）、工具栏 🎤（第二）。
+ * 权限只在触发语音时检查；没权限跳主界面申请，不崩溃。
+ */
+private fun startVoice() {
+feedback()
+if (voiceListening) {
+stopVoice(commitPartial = true)
+return
+}
+if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+PackageManager.PERMISSION_GRANTED
+) {
+Toast.makeText(this, "语音输入需要麦克风权限，请在舒写里允许", Toast.LENGTH_LONG).show()
+startActivity(
+Intent(this, MainActivity::class.java)
+.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+.putExtra("request_mic", true)
+)
+return
+}
+if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+Toast.makeText(
+this, "这台设备没有可用的语音识别服务", Toast.LENGTH_LONG
+).show()
+return
+}
+commitComposingRaw()
+voicePartial = ""
+voiceStatus = "正在听…说完点「完成」，或再长按空格结束"
+voiceStartedAt = System.currentTimeMillis()
+panel = Panel.VOICE
+rebuildKeyboard()
+rebuildCandidates()
+val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this)
+.also { speechRecognizer = it }
+recognizer.setRecognitionListener(object : RecognitionListener {
+override fun onReadyForSpeech(params: Bundle?) {
+voiceListening = true
+}
+override fun onBeginningOfSpeech() {
+voiceStatus = "正在听…"
+if (panel == Panel.VOICE) rebuildKeyboard()
+}
+override fun onRmsChanged(rmsdB: Float) {
+if (panel == Panel.VOICE) rebuildKeyboard()
+}
+override fun onBufferReceived(buffer: ByteArray?) {}
+override fun onEndOfSpeech() {
+voiceStatus = "识别中…"
+if (panel == Panel.VOICE) rebuildKeyboard()
+}
+override fun onError(error: Int) {
+voiceListening = false
+val msg = VoiceLogic.errorMessage(error)
+if (voicePartial.isNotBlank() &&
+(error == SpeechRecognizer.ERROR_NO_MATCH ||
+error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+) {
+commitText(voicePartial)
+voicePartial = ""
+}
+Toast.makeText(this@ShuxieImeService, msg, Toast.LENGTH_LONG).show()
+panel = Panel.NONE
+rebuildKeyboard()
+rebuildCandidates()
+}
+override fun onResults(results: Bundle?) {
+voiceListening = false
+val text = results
+?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+?.firstOrNull().orEmpty()
+if (text.isNotBlank()) commitText(text)
+voicePartial = ""
+panel = Panel.NONE
+rebuildKeyboard()
+rebuildCandidates()
+}
+override fun onPartialResults(partialResults: Bundle?) {
+voicePartial = partialResults
+?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+?.firstOrNull().orEmpty()
+if (panel == Panel.VOICE) rebuildKeyboard()
+}
+override fun onEvent(eventType: Int, params: Bundle?) {}
+})
+val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+putExtra(
+RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+)
+putExtra(
+RecognizerIntent.EXTRA_LANGUAGE,
+VoiceLogic.languageTag(settings.lang.name)
+)
+putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+}
+try {
+recognizer.startListening(intent)
+voiceListening = true
+} catch (e: Exception) {
+voiceListening = false
+Toast.makeText(this, "语音识别启动失败：${e.message}", Toast.LENGTH_LONG).show()
+panel = Panel.NONE
+rebuildKeyboard()
+rebuildCandidates()
+}
+}
+
+private fun stopVoice(commitPartial: Boolean) {
+try {
+speechRecognizer?.stopListening()
+} catch (e: Exception) {
+// 识别器已停，忽略
+}
+voiceListening = false
+if (commitPartial && voicePartial.isNotBlank()) {
+commitText(voicePartial)
+}
+voicePartial = ""
+panel = Panel.NONE
+rebuildKeyboard()
+rebuildCandidates()
+}
+
+private fun cancelVoice() {
+try {
+speechRecognizer?.cancel()
+} catch (e: Exception) {
+// 识别器已停，忽略
+}
+voiceListening = false
+voicePartial = ""
+panel = Panel.NONE
+rebuildKeyboard()
+rebuildCandidates()
+}
+
+private fun buildVoicePanel(area: LinearLayout) {
+panelTitle(area, "语音输入")
+val elapsed = ((System.currentTimeMillis() - voiceStartedAt) / 1000)
+.coerceAtLeast(0)
+val dots = "●".repeat(((elapsed % 3) + 1).toInt())
+val status = TextView(this).apply {
+text = "🎤 $voiceStatus $dots"
+textSize = 16f * settings.fontScale
+setTextColor(skin().candidateText)
+gravity = Gravity.CENTER
+setPadding(dp(16f), dp(18f), dp(16f), dp(6f))
+}
+area.addView(status, matchWrap())
+val partial = TextView(this).apply {
+text = voicePartial.ifBlank { "（识别文字会出现在这里）" }
+textSize = 18f * settings.fontScale
+setTextColor(
+if (voicePartial.isBlank()) skin().toolbarText else skin().accent
+)
+gravity = Gravity.CENTER
+setPadding(dp(16f), dp(6f), dp(16f), dp(18f))
+}
+area.addView(partial, matchWrap())
+val items = listOf<Pair<String, () -> Unit>>(
+"完成" to { stopVoice(commitPartial = true) },
+"取消" to { cancelVoice() }
+)
+gridButtons(area, items, columns = 2, heightDp = 56f)
 }
 
 private fun buildCandidatesPanel(area: LinearLayout) {
@@ -1889,17 +2424,4 @@ ViewGroup.LayoutParams.MATCH_PARENT, dp(232f)
 ))
 }
 
-companion object {
-private val EMOJI = listOf(
-"😀", "😁", "😂", "🤣", "😊", "😍", "😘", "😎",
-"🤔", "😅", "😭", "😱", "🥰", "😴", "🤗", "🙄",
-"👍", "👎", "👏", "🙏", "💪", "🤝", "✌️", "🤞",
-"❤️", "💔", "🔥", "⭐", "🎉", "🎂", "🌹", "🍀",
-"🐶", "🐱", "🐼", "🐰", "🦊", "🐷", "🐸", "🦄",
-"🍎", "🍉", "🍓", "🍔", "🍜", "🍚", "☕", "🍺",
-"⚽", "🏀", "🎮", "🎵", "📚", "✏️", "💡", "⏰",
-"😡", "🥺", "😳", "🤯", "🥳", "😇", "🤠", "👻",
-"💯", "✅", "❌", "❓", "❗", "💤", "💢", "💦"
-)
-}
 }

@@ -24,16 +24,21 @@ class Lexicon private constructor(
     private val sortedT9Codes: List<String>
 
     init {
-        byPinyin = entries.groupBy { it.pinyin }
-            .mapValues { (_, v) -> v.sortedByDescending { it.freq } }
+        // 词条按词频降序排一次，三组索引 groupBy 后天然保持词频序，
+        // 不再每组重复排序（词库扩到 16.8 万条后加载时间的主要来源）。
+        val byFreq = entries.sortedByDescending { it.freq }
+        byPinyin = byFreq.groupBy { it.pinyin }
         sortedPinyins = byPinyin.keys.sorted()
         // 首字母/九键码按拼音缓存：不同拼音数远少于词条数，避免逐条重复切分
         val initialsCache = HashMap<String, String>()
         val t9Cache = HashMap<String, String>()
-        byInitials = entries.groupBy { initialsCache.getOrPut(it.pinyin) { initialsOf(it.pinyin) } }
-            .mapValues { (_, v) -> v.sortedByDescending { it.freq }.take(60) }
-        byT9 = entries.groupBy { t9Cache.getOrPut(it.pinyin) { t9Code(it.pinyin) } }
-            .mapValues { (_, v) -> v.sortedByDescending { it.freq }.take(80) }
+        byInitials = byFreq.groupBy {
+            initialsCache.getOrPut(it.pinyin + "/" + it.word.length) {
+                initialsOf(it.pinyin, it.word.length)
+            }
+        }.mapValues { (_, v) -> v.take(60) }
+        byT9 = byFreq.groupBy { t9Cache.getOrPut(it.pinyin) { t9Code(it.pinyin) } }
+            .mapValues { (_, v) -> v.take(80) }
         sortedT9Codes = byT9.keys.sorted()
     }
 
@@ -123,6 +128,61 @@ class Lexicon private constructor(
     fun initialsOf(pinyin: String): String =
         splitSyllables(pinyin).joinToString("") { it.take(1) }
 
+    /**
+     * 按字数切音节算首字母（简拼索引）：西安 xian 必须切成 xi+an（首字母 xa），
+     * 贪心最长匹配会切成一个音节 xian，简拼 xa 就找不到西安。
+     * 能切成恰好 [charCount] 个音节时用该切分，否则退回贪心。
+     */
+    /**
+     * 把拼音切成恰好 [charCount] 个音节（组字区显示用）：
+     * 西安 xian 显示 xi'an 而不是一整段 xian，方案 fangan 显示 fang'an。
+     * 切不出来返回 null。
+     */
+    fun segmentExact(pinyin: String, charCount: Int): List<String>? {
+        if (charCount <= 0) return null
+        val n = pinyin.length
+        val dp = Array(n + 1) { arrayOfNulls<List<String>>(charCount + 1) }
+        dp[0][0] = emptyList()
+        for (i in 0 until n) {
+            for (k in 0 until charCount) {
+                val cur = dp[i][k] ?: continue
+                // 长音节优先：fang'an 优先于 fan'gan（同为 2 段时先到先得）
+                for (len in minOf(6, n - i) downTo 1) {
+                    val syl = pinyin.substring(i, i + len)
+                    if (syl in syllables && dp[i + len][k + 1] == null) {
+                        dp[i + len][k + 1] = cur + syl
+                    }
+                }
+            }
+        }
+        return dp[n][charCount]
+    }
+
+    fun initialsOf(pinyin: String, charCount: Int): String {
+        if (charCount <= 1) return pinyin.take(1)
+        // 贪心切分音节数已等于字数时直接用，避免逐词 DP 拖慢词库加载
+        val greedy = splitSyllables(pinyin)
+        if (greedy.size == charCount) {
+            return greedy.joinToString("") { it.take(1) }
+        }
+        // dp[i][k] = 前 i 个字母切成 k 个音节的首字母串
+        val n = pinyin.length
+        val dp = Array(n + 1) { arrayOfNulls<String>(charCount + 1) }
+        dp[0][0] = ""
+        for (i in 0 until n) {
+            for (k in 0 until charCount) {
+                val cur = dp[i][k] ?: continue
+                for (len in 1..minOf(6, n - i)) {
+                    val syl = pinyin.substring(i, i + len)
+                    if (syl in syllables && dp[i + len][k + 1] == null) {
+                        dp[i + len][k + 1] = cur + syl[0]
+                    }
+                }
+            }
+        }
+        return dp[n][charCount] ?: initialsOf(pinyin)
+    }
+
     companion object {
         private val T9 = mapOf(
             'a' to '2', 'b' to '2', 'c' to '2',
@@ -143,8 +203,16 @@ class Lexicon private constructor(
 
         fun score(freq: Int): Double = ln(freq.toDouble() + 1.0)
 
-        /** 从 assets 的 lexicon.tsv + boost.tsv + syllables.txt 构建。 */
-        fun load(lexiconStream: InputStream, boost: InputStream?, syllableText: String): Lexicon {
+        /**
+         * 从 assets 构建：lexicon.tsv + cedict.tsv（CC-CEDICT 派生，CC BY-SA 4.0，
+         * 单独文件隔离许可）+ boost.tsv + syllables.txt。
+         */
+        fun load(
+            lexiconStream: InputStream,
+            boost: InputStream?,
+            syllableText: String,
+            cedictStream: InputStream? = null
+        ): Lexicon {
             val map = HashMap<Pair<String, String>, Int>()
             fun readInto(reader: BufferedReader) {
                 reader.forEachLine { line ->
@@ -171,6 +239,10 @@ class Lexicon private constructor(
                 } else pushback
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
                 .use { readInto(it) }
+            if (cedictStream != null) {
+                BufferedReader(InputStreamReader(cedictStream, Charsets.UTF_8))
+                    .use { readInto(it) }
+            }
             if (boost != null) {
                 BufferedReader(InputStreamReader(boost, Charsets.UTF_8)).use { readInto(it) }
             }

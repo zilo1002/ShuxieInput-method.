@@ -91,7 +91,9 @@ class PinyinEngine(
     ): List<Candidate> {
         // 分词键插入的隔断（'）必须影响切分：xi'an 应出「西安」而不是「先」
         if (rawInput.contains('\'')) return separatedCandidates(rawInput.lowercase(), limit)
-        val input = rawInput.lowercase().filter { it in 'a'..'z' }
+        // ü 的各种打法归一：u: / ü -> v（词库里 ü 写作 v）
+        val normalized = rawInput.lowercase().replace("u:", "v").replace('ü', 'v')
+        val input = normalized.filter { it in 'a'..'z' }
         if (input.isEmpty()) return emptyList()
         val pool = LinkedHashMap<String, Candidate>()
 
@@ -107,14 +109,30 @@ class PinyinEngine(
 
         // 1. 精确整词 + 用户词
         for (e in lexicon.exact(input)) {
-            offer(e.word, input.length, Lexicon.score(e.freq) + 6.0, e.pinyin)
+            // 多字整词加分：xian 时「西安」不能被一排高频单字挤出前列
+            offer(
+                e.word, input.length,
+                Lexicon.score(e.freq) + 6.0 + (e.word.length - 1) * 1.5, e.pinyin
+            )
         }
         for ((w, f) in personal.userWords(input)) {
             offer(w, input.length, Lexicon.score(f) + 9.0, input)
         }
 
-        // 2. 整句连拼：DP 在词库上切分整串，取最优组合
+        // 1b. ü 的 u 写法：nu/lu/nue/lue 也要能打女/绿/虐/略
+        for (variant in uVariants(input)) {
+            for (e in lexicon.exact(variant)) {
+                offer(e.word, input.length, Lexicon.score(e.freq) + 5.0, e.pinyin)
+            }
+        }
+
+        // 2. 整句连拼：DP 在词库上切分整串，取最优组合（多条切分路径）
         sentenceCandidates(input).forEach { offer(it.word, it.consumed, it.score, it.pinyin) }
+
+        // 2b. 分段词候选：输入前段的整词（选后剩余拼音继续组字）。
+        // 只给整句+首词时 haizini 只有两三个候选；孩子/海子/还/海 这类
+        // 分段词必须多路召回，候选栏和展开面板才有得选。
+        prefixCandidates(input).forEach { offer(it.word, it.consumed, it.score, it.pinyin) }
 
         // 3. 简拼：输入全部是声母首字母时，按首字母索引
         if (input.length >= 2) {
@@ -127,7 +145,7 @@ class PinyinEngine(
         }
 
         // 4. 补全：更长的词
-        for (e in lexicon.completions(input, 30)) {
+        for (e in lexicon.completions(input, 40)) {
             offer(e.word, input.length, Lexicon.score(e.freq) - 1.0, e.pinyin)
         }
 
@@ -143,18 +161,99 @@ class PinyinEngine(
             }
         }
 
-        // 6. 容错：相邻字母打颠倒
-        if (pool.size < 5 && input.length >= 3) {
-            for (i in 0 until input.length - 1) {
-                val swapped = input.substring(0, i) + input[i + 1] + input[i] +
-                    input.substring(i + 2)
-                for (e in lexicon.exact(swapped)) {
-                    offer(e.word, input.length, Lexicon.score(e.freq) + 1.0, e.pinyin)
+        // 6. 容错：打错一位（换/漏/多/颠倒一个字母）也要出候选，
+        // 如 nihap -> 你好。只在候选很少时生成编辑距离 1 的变体查精确词，
+        // 变体数约 26*(2n+1)，n<=16 时千次内 map 查询，不拖慢打字。
+        if (pool.size < 8 && input.length in 3..16) {
+            for (variant in editOneVariants(input)) {
+                for (e in lexicon.exact(variant).take(3)) {
+                    offer(e.word, input.length, Lexicon.score(e.freq) + 3.0, e.pinyin)
                 }
             }
         }
 
         return pool.values.sortedByDescending { it.score }.take(limit)
+    }
+
+    /**
+     * 组字区拼音切分显示：优先按首选候选的字数切（西安 xi'an、申请信
+     * shen'qing'xin），候选对不上时退回普通音节切分。
+     * 保证显示的拼音段与候选读音对应，不出现切分错位。
+     */
+    fun displaySyllables(input: String, top: Candidate?): List<String> {
+        if (input.isEmpty()) return emptyList()
+        if (top != null && top.pinyin.length == input.length &&
+            top.word.length > 1
+        ) {
+            lexicon.segmentExact(input, top.word.length)?.let { return it }
+        }
+        val seg = segment(input)
+        return seg.syllables + listOf(seg.partial).filter { it.isNotEmpty() }
+    }
+
+    /** ü 的 u 写法变体：nu->nv、lu->lv、nue->nve、lue->lve（及连拼中的对应段）。 */
+    fun uVariants(input: String): List<String> {
+        val out = LinkedHashSet<String>()
+        for ((from, to) in listOf("nue" to "nve", "lue" to "lve", "nu" to "nv", "lu" to "lv")) {
+            var idx = input.indexOf(from)
+            while (idx >= 0) {
+                out += input.substring(0, idx) + to + input.substring(idx + from.length)
+                idx = input.indexOf(from, idx + 1)
+            }
+        }
+        out.remove(input)
+        return out.toList()
+    }
+
+    /** 编辑距离 1 的全部变体：删一位、换一位、插一位、相邻颠倒。 */
+    fun editOneVariants(input: String): Set<String> {
+        val out = LinkedHashSet<String>()
+        for (i in input.indices) {
+            out += input.removeRange(i, i + 1)
+            for (c in 'a'..'z') {
+                if (c != input[i]) out += input.substring(0, i) + c + input.substring(i + 1)
+            }
+            if (i < input.length - 1) {
+                out += input.substring(0, i) + input[i + 1] + input[i] +
+                    input.substring(i + 2)
+            }
+        }
+        for (i in 0..input.length) {
+            for (c in 'a'..'z') out += input.substring(0, i) + c + input.substring(i)
+        }
+        out.remove(input)
+        return out
+    }
+
+    /**
+     * 分段词候选：输入每个前缀段的整词（消耗部分输入）+ 首音节单字。
+     * 计分低于整句/整词、高于低频拼凑词，保证 haizini 前列是
+     * 孩子你/孩子/海子/还/海 这类相关词，而不是候选只有两三个。
+     */
+    fun prefixCandidates(input: String): List<Candidate> {
+        val n = input.length
+        if (n < 3) return emptyList()
+        val out = ArrayList<Candidate>()
+        for (len in 2 until n) {
+            val sub = input.substring(0, len)
+            for (e in lexicon.exact(sub).filter { it.word.length > 1 }.take(4)) {
+                out += Candidate(
+                    e.word, len,
+                    Lexicon.score(e.freq) * 0.75 + len.toDouble() / n * 2.0 -
+                        (n - len) * 0.2, e.pinyin
+                )
+            }
+        }
+        // 首音节单字兜底
+        val first = segment(input).syllables.firstOrNull()
+        if (first != null && first.length < n) {
+            for (e in lexicon.exact(first).filter { it.word.length == 1 }.take(6)) {
+                out += Candidate(
+                    e.word, first.length, Lexicon.score(e.freq) * 0.65, e.pinyin
+                )
+            }
+        }
+        return out
     }
 
     /**
@@ -164,42 +263,42 @@ class PinyinEngine(
     fun sentenceCandidates(input: String): List<Candidate> {
         val n = input.length
         if (n < 4) return emptyList()
-        // best[i] = 前 i 个字母的最优 (分数, 词序列)
-        val bestScore = DoubleArray(n + 1) { Double.NEGATIVE_INFINITY }
-        val bestWords = arrayOfNulls<List<String>>(n + 1)
-        bestScore[0] = 0.0
-        bestWords[0] = emptyList()
+        // K-best DP：每个位置保留多条切分路径，只留最优一条时
+        // haizini 只有「孩子你」一个整句候选，候选栏空空荡荡。
+        data class Path(val score: Double, val words: List<String>)
+        val best = Array(n + 1) { mutableListOf<Path>() }
+        best[0] += Path(0.0, emptyList())
         for (i in 0 until n) {
-            if (bestWords[i] == null) continue
-            // 词的拼音长度上限：5 字词约 25 字母
-            for (len in 2..minOf(25, n - i)) {
+            if (best[i].isEmpty()) continue
+            for (len in 1..minOf(25, n - i)) {
                 val sub = input.substring(i, i + len)
                 val hits = lexicon.exact(sub)
                 if (hits.isEmpty()) continue
-                val top = hits.first()
-                val s = bestScore[i] + segmentScore(top)
-                if (s > bestScore[i + len]) {
-                    bestScore[i + len] = s
-                    bestWords[i + len] = bestWords[i]!! + top.word
+                // 多字词取前 3 个同音词、单字取前 2 个，给切分留替代路径
+                val options = hits.filter { it.word.length > 1 }.take(3) +
+                    hits.filter { it.word.length == 1 }.take(2)
+                for (top in options) {
+                    val segScore = if (top.word.length == 1) {
+                        Lexicon.score(top.freq) * 0.6 - WORD_PENALTY - 1.0
+                    } else segmentScore(top)
+                    for (path in best[i]) {
+                        best[i + len] += Path(path.score + segScore, path.words + top.word)
+                    }
                 }
-            }
-            // 单字兜底（拼音只有 1 个字母等情况）
-            for (len in 1..minOf(6, n - i)) {
-                val sub = input.substring(i, i + len)
-                val hits = lexicon.exact(sub).filter { it.word.length == 1 }
-                if (hits.isEmpty()) continue
-                val top = hits.first()
-                val s = bestScore[i] + Lexicon.score(top.freq) * 0.6 - WORD_PENALTY - 1.0
-                if (s > bestScore[i + len]) {
-                    bestScore[i + len] = s
-                    bestWords[i + len] = bestWords[i]!! + top.word
-                }
+                best[i + len] = best[i + len]
+                    .sortedByDescending { it.score }
+                    .distinctBy { it.words }
+                    .take(8)
+                    .toMutableList()
             }
         }
         val out = ArrayList<Candidate>()
-        val full = bestWords[n]
-        if (full != null && full.size >= 2) {
-            out += Candidate(full.joinToString(""), n, sentenceScore(bestScore[n], full.size), input)
+        best[n].filter { it.words.size >= 2 }.take(8).forEachIndexed { idx, path ->
+            // 次选切分路径逐条降分，拼凑路径（还自溺类）不进前列
+            out += Candidate(
+                path.words.joinToString(""), n,
+                sentenceScore(path.score, path.words.size) - idx * 1.8, input
+            )
         }
         // 首词候选：最长前缀词。只消耗部分输入，排序低于整句/整词候选，
         // 否则打完整句时首选只剩第一个词。
@@ -347,9 +446,14 @@ class PinyinEngine(
                 pool[word] = Candidate(word, consumed, score, pinyin)
             }
         }
-        // 1. 精确整词
+        // 1. 精确整词。九键数字串歧义大（4249464 既是 haizini 也是 haiying），
+        // 精确加分不能太高，否则词频 108 的「海鹰」会排到「孩子你」后面第二位；
+        // 加分随字数走，整句/分段相关词靠词频自然排到前面。
         for (e in lexicon.byT9(digits)) {
-            offer(e.word, digits.length, Lexicon.score(e.freq) + 6.0, e.pinyin)
+            offer(
+                e.word, digits.length,
+                Lexicon.score(e.freq) + 1.0 + e.word.length * 0.5, e.pinyin
+            )
         }
         // 2. 前缀补全：更长的词，九键码以 digits 开头；码越长罚分越多
         for (e in lexicon.t9Completions(digits, 60)) {
@@ -359,6 +463,26 @@ class PinyinEngine(
         // 3. 连拼切分：数字串切成几段精确词，整句候选 + 首词候选
         t9SentenceCandidates(digits).forEach {
             offer(it.word, it.consumed, it.score, it.pinyin)
+        }
+        // 4. 分段词候选：每个数字前缀段的整词（孩子/海子/还/海），
+        // 与全键 prefixCandidates 同理，保证候选数量充足、相关词在前列。
+        for (len in 2 until digits.length) {
+            if (len <= 3) {
+                for (e in lexicon.byT9(digits.substring(0, len))
+                    .filter { it.word.length == 1 }.take(4)) {
+                    offer(e.word, len, Lexicon.score(e.freq) * 0.65, e.pinyin)
+                }
+            }
+            for (e in lexicon.byT9(digits.substring(0, len))
+                .filter { it.word.length > 1 }.take(4)) {
+                offer(
+                    e.word, len,
+                    Lexicon.score(e.freq) * 0.75 +
+                        len.toDouble() / digits.length * 2.0 -
+                        (digits.length - len) * 0.2,
+                    e.pinyin
+                )
+            }
         }
         return pool.values.sortedByDescending { it.score }.take(limit)
     }
@@ -459,32 +583,38 @@ class PinyinEngine(
     fun t9SentenceCandidates(digits: String): List<Candidate> {
         val n = digits.length
         if (n < 4) return emptyList()
-        val bestScore = DoubleArray(n + 1) { Double.NEGATIVE_INFINITY }
-        val bestWords = arrayOfNulls<List<Pair<String, String>>>(n + 1)
-        bestScore[0] = 0.0
-        bestWords[0] = emptyList()
+        // 与全键同一套 K-best DP：保留多条切分路径，候选才充足。
+        data class Path(val score: Double, val words: List<Pair<String, String>>)
+        val best = Array(n + 1) { mutableListOf<Path>() }
+        best[0] += Path(0.0, emptyList())
         for (i in 0 until n) {
-            val prev = bestWords[i] ?: continue
+            if (best[i].isEmpty()) continue
             for (len in 2..minOf(16, n - i)) {
                 val hits = lexicon.byT9(digits.substring(i, i + len))
                 if (hits.isEmpty()) continue
-                val top = hits.first()
-                // 与全键整句同一套计分：每词固定罚分 + 多字词长度奖励，
-                // 否则切成一串高频单字的拼凑会压过真正的整句/整词。
-                val s = bestScore[i] + segmentScore(top)
-                if (s > bestScore[i + len]) {
-                    bestScore[i + len] = s
-                    bestWords[i + len] = prev + (top.word to top.pinyin)
+                val options = hits.filter { it.word.length > 1 }.take(3) +
+                    hits.filter { it.word.length == 1 }.take(2)
+                for (top in options) {
+                    for (path in best[i]) {
+                        best[i + len] += Path(
+                            path.score + segmentScore(top),
+                            path.words + (top.word to top.pinyin)
+                        )
+                    }
                 }
+                best[i + len] = best[i + len]
+                    .sortedByDescending { it.score }
+                    .distinctBy { it.words }
+                    .take(8)
+                    .toMutableList()
             }
         }
         val out = ArrayList<Candidate>()
-        val full = bestWords[n]
-        if (full != null && full.size >= 2) {
+        best[n].filter { it.words.size >= 2 }.take(8).forEachIndexed { idx, path ->
             out += Candidate(
-                full.joinToString("") { it.first }, n,
-                sentenceScore(bestScore[n], full.size),
-                full.joinToString("") { it.second }
+                path.words.joinToString("") { it.first }, n,
+                sentenceScore(path.score, path.words.size) - idx * 2.6,
+                path.words.joinToString("") { it.second }
             )
         }
         // 首词候选：最长前缀段（选后剩余数字继续组字）
@@ -492,8 +622,6 @@ class PinyinEngine(
             val hits = lexicon.byT9(digits.substring(0, len))
             if (hits.isNotEmpty()) {
                 val top = hits.first()
-                // 首词只消耗部分数字，排序必须低于整串精确词，
-                // 否则「你」会压过打完 64426 的「你好」。
                 out += Candidate(
                     top.word, len, Lexicon.score(top.freq) * 0.75, top.pinyin
                 )
@@ -631,4 +759,53 @@ object SeparatorInput {
     /** 数字变短后，超出范围的隔断作废。 */
     fun pruneNine(separators: Set<Int>, digitsLength: Int): Set<Int> =
         separators.filter { it in 1 until digitsLength }.toSet()
+}
+
+/**
+ * 组字区拼音点选编辑（纯逻辑，可单元测试）：
+ * 点某个音节段选中它，打字替换该段、退格删该段内字母，
+ * 不必整串删掉重打。全键段是拼音字母区间，九键段是数字区间，
+ * 逻辑相同（都是 composing 字符串的区间替换）。
+ */
+object ComposingEdit {
+    data class Segment(val start: Int, val end: Int, val text: String)
+
+    /** 按音节长度把 composing 切成可点选的段。 */
+    fun segments(composing: String, syllables: List<String>): List<Segment> {
+        val out = ArrayList<Segment>()
+        var pos = 0
+        for (syl in syllables) {
+            if (pos >= composing.length) break
+            val end = minOf(composing.length, pos + syl.length)
+            out += Segment(pos, end, composing.substring(pos, end))
+            pos = end
+        }
+        if (pos < composing.length) {
+            out += Segment(pos, composing.length, composing.substring(pos))
+        }
+        return out
+    }
+
+    /** 用新输入替换选中段，返回新 composing 与新选中区间（光标在段尾）。 */
+    fun replace(
+        composing: String,
+        segment: Segment,
+        replacement: String
+    ): Pair<String, Segment> {
+        val next = composing.substring(0, segment.start) + replacement +
+            composing.substring(segment.end)
+        return next to Segment(
+            segment.start, segment.start + replacement.length, replacement
+        )
+    }
+
+    /** 选中段内退格：删段内最后一个字母；段已空则返回原样。 */
+    fun backspaceInSegment(
+        composing: String,
+        segment: Segment
+    ): Pair<String, Segment> {
+        if (segment.end <= segment.start) return composing to segment
+        val next = composing.removeRange(segment.end - 1, segment.end)
+        return next to Segment(segment.start, segment.end - 1, segment.text.dropLast(1))
+    }
 }

@@ -82,9 +82,11 @@ class EngineTest {
         val fuzzy = FuzzySettings(zhZ = true)
         val cands = engine.candidates("ziji", fuzzy)
         assertTrue(cands.any { it.word == "知己" })
-        // 不开模糊音时不应出现
+        // 不开模糊音时，容错（漏打一位 h）也可能召回，但排名必须更靠后
         val plain = engine.candidates("ziji")
-        assertTrue(plain.none { it.word == "知己" })
+        val fuzzyRank = cands.indexOfFirst { it.word == "知己" }
+        val plainRank = plain.indexOfFirst { it.word == "知己" }
+        assertTrue(plainRank == -1 || plainRank >= fuzzyRank)
     }
 
     @Test

@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.3 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.4 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.3 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.4 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,16 +132,16 @@
 
 ## 🔒 隐私与权限
 
-以下为设计要求，待开发后按实际代码与依赖逐项核实再更新：
+按实际代码核实（0.1.1.4）：
 
-- **申请的权限：** 核心输入规划为零敏感权限；语音输入等可选功能用到的权限在使用时再申请并说明用途。
-- **数据处理：** 核心输入、词库与学习记录规划为纯本地处理；翻译、语言包下载等联网功能将单独标注数据流向。
-- **数据收集：** 规划不接入统计与广告 SDK。
+- **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
+- **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
+- **数据收集：** 未接入统计与广告 SDK。
 - **本地存储：** 个人词库、常用语、剪贴板历史与设置存于应用私有目录。
 - **数据清除：** 应用内提供清除学习记录、剪贴板历史与全部本地数据的入口。
 - **隐私政策：** 无独立隐私政策网页（发布前补充）。
 
-**第三方服务与数据流向：** 尚未开发，无实际接入的第三方服务；接入时将在此表逐项列出。
+**第三方服务与数据流向：** 语音识别为设备系统服务（见上）；其余功能无第三方服务接入。
 
 ## ⌨️ 手势 / 快捷键
 
@@ -186,6 +186,19 @@ ShuxieInput-method./
 ## 📜 版本历史
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+
+### [0.1.1.4] — 2027-01-01
+
+- 修复：拼音识别不全——根因是词条拼音按单字首选读音拼写，多音字词系统性错位（重庆只有 zhongqing、了解只有 lejie、音乐只有 yinle）。接入合法开放大词库 CC-CEDICT（CC BY-SA 4.0，125714 条，派生文件 cedict.tsv 单独隔离许可）与 phrase-pinyin-data（MIT）：补正确拼音 1652 条、新增词 58179 条、删读音错配 1458 条；词条 108356 → 167024。注：《新华字典/新华大词典/现代汉语词典》为商务印书馆等版权作品、无开源授权，不能抓取内置，故用开放词库替代（详见 docs/DATA_SOURCES.md）
+- 修复：候选词太少又离谱（hai'zi'ni 只有孩子你/海鹰/海三个）——候选改为整词+整句多路径+分段词+首音节单字+补全多路召回，九键精确词加分下调；haizini 全键 16 个候选（孩子你/孩子/还/海…）、九键 38 个，海鹰出前十；申请信、行（xing/hang 双读音）等补词加权进前列
+- 新增：下拉栏——候选栏右侧「展开∨」文字胶囊打开多行展开候选面板（可滚动、点选上屏、「收起∧」关闭）；组字时工具箱下拉入口保留在候选栏最左，不再被候选栏顶掉
+- 改进：工具栏/候选栏右上角固定关闭键盘 ⌄（正常输入法惯例），语言切换只在键盘下边中/英键，右上角不再放语言胶囊；候选展开与关闭键盘外观分开、互不误触
+- 新增：组字拼音可点选编辑——拼音按音节段显示（切分与首选候选读音对应，如西安 xi'an、申请信 shen'qing'xin），点某段选中后打字替换该段、退格删段内字母，九键全键都要，不必整串重打
+- 新增：语音输入（路线图第二期提前）——长按空格（九键 0 空格/全键空格，键面带 🎤）或工具栏 🎤 触发系统 SpeechRecognizer，优先离线、跟随当前语言，录音面板有状态与取消/完成；新增 RECORD_AUDIO 权限，只在触发语音时申请
+- 新增：表情扩到 1134 个、9 个分类（笑脸/手势/爱心/动物/食物/活动/物品/出行/颜文字）+ 最近使用，分类标签切换、网格滚动；Unicode 字符本身，无图片包
+- 改进：ü 的 u 写法（nu/lu/nue/lue、u:）可打女/绿/虐/略；容错扩到打错/漏/多一位；简拼按字数切音节（xa 找西安）
+- 改进：面板排版系统性整理——数字键盘按搜狗式 5 列网格重排（左符号列、1-9 九宫格、右删除/./回车跨行、底符/返回/0/空格）；工具箱图标+文字 4 列网格、更多设置 2 列整齐网格，文字不竖排断行；剪贴板分类标签（全部/网址/电话/邮箱/地址）+编辑入口，常用语与剪贴板并排；工具栏图标化；舒写设置页行高/间距/按钮统一，不重叠不错位
+- 说明：debug 测试构建，未经真机验证；语音是否离线取决于设备识别服务
 
 ### [0.1.1.3] — 2027-01-01
 
@@ -258,7 +271,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.3 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.4 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -306,7 +319,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.3 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.4 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -326,16 +339,16 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Design requirements, to be verified against actual code and dependencies once development starts:
+Verified against the actual code (0.1.1.4):
 
-- **Permissions requested:** zero sensitive permissions planned for core input; optional features request permissions only when used, with an explanation.
-- **Data processing:** core input, lexicon, and learning planned as local-only; networked features such as translation or language-pack downloads will be documented separately.
-- **Data collection:** no analytics or advertising SDKs planned.
+- **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
+- **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
+- **Data collection:** no analytics or advertising SDKs.
 - **Local storage:** personal lexicon, phrases, clipboard history, and settings in the app-private directory.
 - **Data deletion:** in-app controls to clear learned data, clipboard history, and all local data.
 - **Privacy policy:** no standalone privacy policy page yet; to be added before release.
 
-**Third-Party Services & Data Flow:** none integrated yet; each service will be listed here when added.
+**Third-Party Services & Data Flow:** voice recognition is a device system service (see above); no other third-party services are integrated.
 
 ## ⌨️ Gestures / Shortcuts
 
@@ -380,6 +393,19 @@ ShuxieInput-method./
 ## 📜 Version History
 
 Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.1.9 is 0.1.2.0).
+
+### [0.1.1.4] — 2027-01-01
+
+- Fixed: incomplete pinyin recognition — word pinyin had been generated from each character's first reading, so polyphonic words were systematically wrong （重庆 only zhongqing, 了解 only lejie, 音乐 only yinle). Integrated the legally open CC-CEDICT lexicon (CC BY-SA 4.0, 125,714 entries; derived file cedict.tsv kept under its own license) plus phrase-pinyin-data (MIT): 1,652 corrected readings, 58,179 added words, 1,458 wrong-reading entries removed; lexicon 108,356 → 167,024 entries. Note: Xinhua Dictionary / Modern Chinese Dictionary are copyrighted works with no open license and cannot be bundled, hence the open-lexicon substitute (see docs/DATA_SOURCES.md)
+- Fixed: too few and irrelevant candidates (hai'zi'ni showed only 孩子你/海鹰/海) — candidates now combine exact words, multi-path sentence segmentation, segment words, first-syllable characters, and completions; 9-key exact-word bonus lowered. haizini now yields 16 candidates full-key and 38 on 9-key with relevant words first; 申请信 and 行 (both xing/hang) rank at the front
+- Added: dropdowns — an "展开∨" pill at the candidate bar's right opens a scrollable multi-row candidate panel (tap to commit, "收起∧" to close); the toolbox dropdown stays at the candidate bar's far left while composing instead of being pushed away
+- Improved: top-right of the toolbar/candidate bar is now the close-keyboard ⌄ button (standard IME convention); language switching lives only on the bottom Chinese/foreign key; expand and close are visually distinct
+- Added: tap-to-edit composing pinyin — syllable segments match the top candidate's reading （西安 xi'an, 申请信 shen'qing'xin); tap a segment, then typing replaces it and backspace deletes within it, on both 9-key and full-key
+- Added: voice input (brought forward from Phase 2) — long-press space (9-key 0-space / full-key space, 🎤 on the key) or the toolbar 🎤 starts the system SpeechRecognizer, offline-preferred and following the current language, with a listening panel (cancel/finish); new RECORD_AUDIO permission, requested only when voice is triggered
+- Added: emoji expanded to 1,134 across 9 categories (smileys, gestures, hearts/symbols, animals/nature, food, activities, objects, travel, kaomoji) plus recents, with category tabs and scrolling grid; plain Unicode characters, no image pack
+- Improved: ü typed as u (nu/lu/nue/lue, u:) reaches 女/绿/虐/略; typo tolerance covers one wrong/missing/extra letter; initials split by character count (xa finds 西安）
+- Improved: systematic panel layout cleanup — numeric keyboard rearranged into a Sogou-style 5-column grid (left symbol column, 1-9 pad, right delete/./spanning enter, bottom symbol/back/0/space); toolbox is an icon+label 4-column grid and More Settings a tidy 2-column grid with no vertical text wrapping; clipboard category tabs (all/URL/phone/email/address) plus edit entry, phrases and clipboard side by side; icon toolbar; settings page row heights/spacing/buttons unified with no overlap
+- Note: debug test build, not yet verified on a real device; voice offline behavior depends on the device recognition service
 
 ### [0.1.1.3] — 2027-01-01
 

@@ -46,8 +46,8 @@ sed 's|<manifest |<manifest package="com.zilo1002.shuxie" |' \
   --java "$BUILD/gen" \
   --min-sdk-version 35 \
   --target-sdk-version 35 \
-  --version-code 5 \
-  --version-name 0.1.1.3 \
+  --version-code 6 \
+  --version-name 0.1.1.4 \
   "$BUILD/res.zip"
 
 echo "== kotlinc =="
@@ -72,6 +72,6 @@ if [ ! -f "$BUILD/debug.keystore" ]; then
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 "$APKSIGNER" sign --ks "$BUILD/debug.keystore" --ks-pass pass:android \
-  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.3-debug.apk" "$BUILD/aligned.apk"
-"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.3-debug.apk" | head -5
-echo "APK: $BUILD/shuxie-v0.1.1.3-debug.apk"
+  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.4-debug.apk" "$BUILD/aligned.apk"
+"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.4-debug.apk" | head -5
+echo "APK: $BUILD/shuxie-v0.1.1.4-debug.apk"

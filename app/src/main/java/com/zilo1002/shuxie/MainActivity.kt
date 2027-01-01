@@ -38,6 +38,26 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         store = Store(this)
         buildUi()
+        // 输入法里点语音但没麦克风权限时跳到这里申请（服务层不能弹权限框）
+        if (intent?.getBooleanExtra("request_mic", false) == true) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 1001)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1001) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+            Toast.makeText(
+                this,
+                if (granted) "麦克风已授权，回键盘长按空格就能语音输入"
+                else "未授权麦克风，语音输入不可用；打字不受影响",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     override fun onResume() {
@@ -52,7 +72,8 @@ class MainActivity : Activity() {
         textSize = size
         setTextColor(ink)
         setTypeface(typeface, Typeface.BOLD)
-        setPadding(0, dp(18f), 0, dp(6f))
+        setPadding(0, dp(26f), 0, dp(8f))
+        includeFontPadding = true
     }
 
     private fun body(text: String): TextView = TextView(this).apply {
@@ -65,11 +86,13 @@ class MainActivity : Activity() {
 
     private fun button(text: String, action: () -> Unit): Button = Button(this).apply {
         this.text = text
+        textSize = 16f
+        minHeight = dp(52f)
         setOnClickListener { action() }
         val lp = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         )
-        lp.setMargins(0, dp(4f), 0, dp(4f))
+        lp.setMargins(0, dp(5f), 0, dp(5f))
         layoutParams = lp
     }
 
@@ -78,12 +101,17 @@ class MainActivity : Activity() {
     ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(6f), 0, dp(6f))
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56f)
+            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
         }
         row.addView(TextView(this).apply {
             text = label
             textSize = 16f
             setTextColor(ink)
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setLineSpacing(0f, 1.2f)
+            setPadding(0, 0, dp(12f), 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(Switch(this).apply {
             isChecked = checked
@@ -125,6 +153,8 @@ class MainActivity : Activity() {
             hint = "在这里试打：拼音、九键、中英德日韩切换…"
             textSize = 17f
             minLines = 3
+            setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
+            setLineSpacing(0f, 1.3f)
             gravity = android.view.Gravity.TOP
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -186,6 +216,8 @@ class MainActivity : Activity() {
         store.phrases().forEach { phrase ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                minimumHeight = dp(52f)
             }
             row.addView(TextView(this).apply {
                 text = if (phrase.abbr.isNotEmpty()) {
@@ -205,8 +237,8 @@ class MainActivity : Activity() {
             })
             col.addView(row)
         }
-        val abbrInput = EditText(this).apply { hint = "缩写（可空，如 dz）" }
-        val phraseInput = EditText(this).apply { hint = "常用语内容" }
+        val abbrInput = EditText(this).apply { hint = "缩写（可空，如 dz）"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
+        val phraseInput = EditText(this).apply { hint = "常用语内容"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
         col.addView(abbrInput)
         col.addView(phraseInput)
         col.addView(button("添加常用语") {
@@ -229,6 +261,8 @@ class MainActivity : Activity() {
             words.forEach { (word, pinyin, count) ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(52f)
                 }
                 row.addView(TextView(this).apply {
                     text = "$word（$pinyin · $count 次）"
@@ -247,8 +281,8 @@ class MainActivity : Activity() {
                 col.addView(row)
             }
         }
-        val newWord = EditText(this).apply { hint = "自造词（如人名）" }
-        val newPinyin = EditText(this).apply { hint = "拼音（如 mujin）" }
+        val newWord = EditText(this).apply { hint = "自造词（如人名）"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
+        val newPinyin = EditText(this).apply { hint = "拼音（如 mujin）"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
         col.addView(newWord)
         col.addView(newPinyin)
         col.addView(button("添加自造词") {
@@ -305,8 +339,10 @@ class MainActivity : Activity() {
         col.addView(title("帮助与反馈"))
         col.addView(body(
             "键盘最左边是工具箱：键盘调节、抬高、单手、夜间、繁体、皮肤、" +
-                "定制工具栏都在里面，更多设置在最后。空格键左右滑动可移动光标；" +
-                "长按候选词可置顶、降权、删词；长按语言键可选语言。\n" +
+                "定制工具栏都在里面，更多设置在最后。右上角 ⌄ 关闭键盘；" +
+                "候选栏右侧「展开∨」看全部候选；组字拼音可点某段改拼音；" +
+                "长按空格语音输入，空格左右滑动移光标；" +
+                "长按候选词可置顶、降权、删词；长按中/英键可选语言。\n" +
                 "问题与建议：github.com/zilo1002/ShuxieInput-method. 的 Issues。"
         ))
 
@@ -354,7 +390,8 @@ class MainActivity : Activity() {
             val lex = Lexicon.load(
                 assets.open("lexicon.tsv"),
                 assets.open("boost.tsv"),
-                assets.open("syllables.txt").bufferedReader().readText()
+                assets.open("syllables.txt").bufferedReader().readText(),
+                assets.open("cedict.tsv")
             )
             val map = HashMap<String, String>()
             for (e in lex.entries.sortedByDescending { it.freq }) {

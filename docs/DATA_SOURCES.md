@@ -5,17 +5,42 @@
 
 | 数据 | 用途 | 来源 | 许可 |
 |------|------|------|------|
-| `app/src/main/assets/lexicon.tsv` | 拼音词库（拼音/词/词频） | 由 [jieba](https://github.com/fxsjy/jieba) 词频表（MIT）与 [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data) 汉字读音（MIT）离线生成 | MIT |
+| `app/src/main/assets/lexicon.tsv` | 拼音词库（拼音/词/词频） | 由 [jieba](https://github.com/fxsjy/jieba) 词频表与 [mozillazg/pinyin-data](https://github.com/mozillazg/pinyin-data) 汉字读音离线生成，0.1.1.4 起经 [mozillazg/phrase-pinyin-data](https://github.com/mozillazg/phrase-pinyin-data) 补正多音字词拼音 | MIT |
+| `app/src/main/assets/cedict.tsv` | 拼音补正与扩充词条（拼音/词/词频） | 派生自 [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict)（MDBG 发布，125714 条，社区维护的汉英词典，拼音含儿化） | CC BY-SA 4.0（本文件为派生数据，遵循相同方式共享；署名：CC-CEDICT / MDBG 与贡献者） |
 | `app/src/main/assets/syllables.txt` | 合法拼音音节表 | 同上 pinyin-data 读音去重 | MIT |
-| `app/src/main/assets/boost.tsv` | 人名/口语/专业词加权 | 本项目手工整理 | Apache-2.0 |
+| `app/src/main/assets/boost.tsv` | 人名/口语/专业词/多音常用字加权 | 本项目手工整理 | Apache-2.0 |
 | `app/src/main/assets/words-en.tsv`、`words-de.tsv` | 英文/德文联想词表（前 8000） | [FrequencyWords](https://github.com/hermitdave/FrequencyWords) 2018 词频 | CC BY-SA 4.0（数据文件本身遵循该许可，署名见此表） |
 | `app/src/main/assets/s2t.txt` | 简体→繁体字级映射 | [OpenCC](https://github.com/BYVoid/OpenCC) STCharacters | Apache-2.0 |
+| 表情数据（代码内 `EmojiData.kt`） | 表情/颜文字 | Unicode 表情字符本身（系统字体渲染）+ 本项目整理分类 | Apache-2.0（字符本身无图片授权问题） |
 | 日语转换词典（代码内） | 假名→汉字常用词 | 本项目手工整理 | Apache-2.0 |
 
-说明：
+## 为什么不接《新华字典 / 新华大词典 / 现代汉语词典》
 
-- 词库生成方式：取 jieba 词频表中 2–5 字、词频不低于阈值的词，用 pinyin-data
-  的首选读音拼出无声调拼音；单字保留多音字的主要读音。生成脚本不在仓库内，
-  数据文件即为最终产物，更新时重新生成并在此表注明。
-- 英文/德文词表为 CC BY-SA 4.0 数据，与 Apache-2.0 代码分开存放；
-  再分发这两个数据文件时请保留署名并遵循相同方式共享。
+《新华字典》《现代汉语词典》等为商务印书馆等出版机构的版权作品
+（《新华字典》由商务印书馆出版经营，品牌与内容均受版权/商标保护，
+曾有相关诉讼判决），没有开源授权。未经授权抓取或内置其内容进
+Apache-2.0 开源仓库属于侵权，因此不接入。
+
+合法替代评估（0.1.1.4）：
+
+- **CC-CEDICT**（CC BY-SA 4.0，125714 条，带正确拼音含多音字与儿化）：
+  已接入，派生条目单独放 `cedict.tsv` 隔离许可、署名见上表。
+- **mozillazg/phrase-pinyin-data / pinyin-data**（MIT）：已接入补正。
+- **jieba**（MIT）：原词库词频来源，继续使用。
+- **THUOCL 清华开放中文词库**（MIT，领域词表带文档频率、无拼音）：
+  许可可用，但无拼音字段、需自行注音易引入多音字错误，本版未接入，
+  后续可作领域词补充评估。
+- **Rime 词库（如 luna_pinyin）**：多为 LGPL/GPL 系许可，与本仓库
+  Apache-2.0 + 数据隔离策略不合，未接入。
+- **通用规范汉字表 / 现代汉语常用词表**：官方字表/词表本身的转录
+  仓库多未附明确许可证，未直接接入；常用字覆盖已由现有词库满足
+  （GB2312 6763 字全覆盖，见 `tools/audit_pinyin.py`）。
+
+## 生成与审计
+
+- `tools/build_lexicon_data.py`：词库补全生成脚本（CC-CEDICT 补正/扩充、
+  phrase 补正、单字读音补、读音错配删除、手工常用词），幂等可复现。
+  数据源下载：CC-CEDICT 见上表链接；phrase/char 数据见 mozillazg 仓库。
+- `tools/audit_pinyin.py`：覆盖率审计（音节、GB2312 汉字、常用词抽样）。
+- 英文/德文词表与 cedict.tsv 为 CC BY-SA 4.0 数据，与 Apache-2.0 代码
+  分开存放；再分发这些数据文件时请保留署名并遵循相同方式共享。

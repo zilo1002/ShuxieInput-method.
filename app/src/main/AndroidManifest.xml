@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- 按键振动反馈（普通权限，非敏感权限）。核心输入不申请网络/麦克风等敏感权限。 -->
+    <!-- 按键振动反馈（普通权限）。 -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 语音输入：只在用户点按/长按空格触发语音时使用系统识别服务，
+         核心打字不申请网络权限、完全离线。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="true"
