@@ -69,7 +69,7 @@ object Design {
     const val ADJUST_TITLE_DP = 32f     // 标题行：取消/键盘调节/完成
     const val ADJUST_ROW_DP = 32f       // 每行滑杆：标签+滑杆+数值
     const val ADJUST_HINT_DP = 20f      // 底部提示+恢复默认一行
-    /** 调节条悬浮在键盘区内（FrameLayout 覆盖键盘上部），总高 32+3*32+20=148dp，键盘外额外占高为 0，不把键盘顶下去。 */
+    /** 调节条悬浮在键盘区内（FrameLayout 覆盖键盘上部），名义总高 32+3*32+20=148dp（各行是最小高，系统字体放大时按文字实际高生长），键盘外额外占高为 0，不把键盘顶下去。 */
     const val ADJUST_PANEL_DP = ADJUST_TITLE_DP + ADJUST_ROW_DP * 3 + ADJUST_HINT_DP
     /** 调节条在键盘区之外额外占的高度：0（悬浮在键盘区内）。 */
     const val ADJUST_EXTRA_DP = 0f
@@ -88,18 +88,32 @@ object Design {
         baseSp: Float,
         fontScale: Float,
         keyHeightScale: Float,
-        hasSub: Boolean
+        hasSub: Boolean,
+        systemFontScale: Float = 1f
     ): Float {
+        // 系统字体缩放会同比例放大 sp 的实际占高，封顶须除以它（0.1.2.2 真机截字修复）
+        val sys = if (systemFontScale.isFinite() && systemFontScale > 0f) {
+            systemFontScale
+        } else {
+            1f
+        }
         val keyDp = KeyboardGeometry.KEY_HEIGHT_DP * keyHeightScale
         val avail = (keyDp - 6f).coerceAtLeast(24f)
         val lineFactor = if (hasSub) 1.18f + 0.55f * 1.18f else 1.18f
-        val cap = avail / lineFactor
-        return minOf(baseSp * fontScale, cap).coerceAtLeast(TEXT_KEY_MAIN_MIN)
+        val cap = avail / lineFactor / sys
+        // 下限不得超过封顶：系统缩放极大时下限优先于封顶会把字顶出键高被裁
+        val floor = minOf(TEXT_KEY_MAIN_MIN, cap)
+        return minOf(baseSp * fontScale, cap).coerceAtLeast(floor)
     }
 
     /** 键帽小字字号：主字的 0.55 倍，有下限。 */
-    fun keySubTextSizeSp(mainSp: Float): Float =
-        (mainSp * 0.55f).coerceAtLeast(TEXT_KEY_SUB_MIN)
+    fun keySubTextSizeSp(mainSp: Float, systemFontScale: Float = 1f): Float {
+        val raw = mainSp * 0.55f
+        // 系统缩放 >1 时不用下限顶高小字（会把双行总高顶出键高）；主字已按封顶选定，
+        // 小字按主字 0.55 倍即可，极端情况下略小但完整可见
+        val floor = if (systemFontScale > 1f) minOf(TEXT_KEY_SUB_MIN, raw) else TEXT_KEY_SUB_MIN
+        return raw.coerceAtLeast(floor)
+    }
 
     /** 双行键帽文字估算高度（dp），单元测试断言不超键高、主字不为空。 */
     fun keyTextHeightDp(textSizeSp: Float, hasSub: Boolean): Float =

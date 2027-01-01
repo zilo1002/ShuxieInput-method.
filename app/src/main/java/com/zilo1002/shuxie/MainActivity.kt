@@ -2,7 +2,6 @@ package com.zilo1002.shuxie
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.net.Uri
@@ -23,6 +22,9 @@ import com.zilo1002.shuxie.data.Phrase
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.ime.BundledFont
+import com.zilo1002.shuxie.ime.Design
+import com.zilo1002.shuxie.ime.Skin
+import com.zilo1002.shuxie.ime.Skins
 import kotlin.math.roundToInt
 
 /**
@@ -33,13 +35,22 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private var root: LinearLayout? = null
 
-    // 与键盘同一设计语言（宣纸）：暖纸底、白卡片、深绿强调、内置无衬线
-    private val ink = Color.parseColor("#2B2620")
-    private val accent = Color.parseColor("#2E5E4E")
-    private val muted = Color.parseColor("#6B6152")
-    private val paper = Color.parseColor("#EAE2D3")
-    private val card = Color.parseColor("#FFFFFF")
-    private val hairline = Color.parseColor("#D8CEB8")
+    // 与键盘同一套配色：跟随当前皮肤/夜间/自定义皮肤（存盘值），不再写死宣纸色；
+    // 界面在打开时取色，页内改夜间后重开本页生效
+    private fun currentSkin(): Skin {
+        val s = store.loadSettings()
+        return Skins.applyCustom(
+            Skins.get(s.skin, s.nightMode),
+            s.customBg, s.customKeyBg, s.customKeyText, s.customAccent
+        )
+    }
+
+    private val ink: Int get() = currentSkin().keyText
+    private val accent: Int get() = currentSkin().accent
+    private val muted: Int get() = currentSkin().toolbarText
+    private val paper: Int get() = currentSkin().bg
+    private val card: Int get() = currentSkin().keyBg
+    private val hairline: Int get() = Design.hairline(currentSkin())
 
     private fun TextView.applyFont(medium: Boolean = false): TextView {
         // 内置字体绕开主题/手写字体对 sans-serif 的映射（见 BundledFont）

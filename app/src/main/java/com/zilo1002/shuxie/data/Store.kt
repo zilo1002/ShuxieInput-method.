@@ -25,8 +25,15 @@ data class Settings(
     var incognito: Boolean = false,
     var rememberLangPerApp: Boolean = true,
     var fuzzy: FuzzySettings = FuzzySettings(),
-    var toolbarItems: List<String> = DEFAULT_TOOLBAR
+    var toolbarItems: List<String> = DEFAULT_TOOLBAR,
+    var customBg: Int = 0, // 自定义皮肤四色（ARGB），0 = 未自定义走预设皮肤
+    var customKeyBg: Int = 0,
+    var customKeyText: Int = 0,
+    var customAccent: Int = 0
 ) {
+    val hasCustomSkin: Boolean
+        get() = customBg != 0 || customKeyBg != 0 || customKeyText != 0 || customAccent != 0
+
     companion object {
         // 工具栏：工具箱 / 常用语 / 表情 / 键盘选择 / 语言（图标化，见 IME 服务）
         val DEFAULT_TOOLBAR = listOf("toolbox", "phrases", "emoji", "keyboard", "lang")
@@ -58,6 +65,10 @@ class Store(context: Context) : PersonalAdjuster {
         s.keyboardMode =
             if (prefs.getString("kbmode", "full") == "nine") KeyboardMode.NINE else KeyboardMode.FULL
         s.skin = prefs.getInt("skin", 0).coerceAtLeast(0)
+        s.customBg = prefs.getInt("custom_bg", 0)
+        s.customKeyBg = prefs.getInt("custom_key_bg", 0)
+        s.customKeyText = prefs.getInt("custom_key_text", 0)
+        s.customAccent = prefs.getInt("custom_accent", 0)
         s.nightMode = prefs.getBoolean("night", false)
         s.traditional = prefs.getBoolean("traditional", false)
         s.oneHand = prefs.getInt("onehand", 0).coerceIn(0, 2)
@@ -103,6 +114,10 @@ class Store(context: Context) : PersonalAdjuster {
             .putString("lastforeign", LangSwitch.sanitizeLastForeign(s.lastForeignLang).code)
             .putString("kbmode", if (s.keyboardMode == KeyboardMode.NINE) "nine" else "full")
             .putInt("skin", s.skin)
+            .putInt("custom_bg", s.customBg)
+            .putInt("custom_key_bg", s.customKeyBg)
+            .putInt("custom_key_text", s.customKeyText)
+            .putInt("custom_accent", s.customAccent)
             .putBoolean("night", s.nightMode)
             .putBoolean("traditional", s.traditional)
             .putInt("onehand", s.oneHand)
@@ -440,6 +455,13 @@ class Store(context: Context) : PersonalAdjuster {
         root.put("clipboardPinned", JSONArray().apply {
             clipboard().filter { it.pinned }.forEach { put(it.text) }
         })
+        val s = loadSettings()
+        if (s.hasCustomSkin) {
+            root.put("customSkin", JSONObject().apply {
+                put("bg", s.customBg); put("keyBg", s.customKeyBg)
+                put("keyText", s.customKeyText); put("accent", s.customAccent)
+            })
+        }
         return root.toString(2)
     }
 
@@ -473,6 +495,15 @@ class Store(context: Context) : PersonalAdjuster {
                 count++
             }
             savePersonal()
+        }
+        root.optJSONObject("customSkin")?.let { o ->
+            val s = loadSettings()
+            s.customBg = o.optInt("bg", 0)
+            s.customKeyBg = o.optInt("keyBg", 0)
+            s.customKeyText = o.optInt("keyText", 0)
+            s.customAccent = o.optInt("accent", 0)
+            saveSettings(s)
+            count++
         }
         return count
     }

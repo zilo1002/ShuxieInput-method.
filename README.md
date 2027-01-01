@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.1 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.2 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.1 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.2 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.1）：
+按实际代码核实（0.1.2.2）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -187,7 +187,15 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.1 的下一版是 0.1.2.2）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.2 的下一版是 0.1.2.3）。
+
+### [0.1.2.2] — 2027-01-02
+
+- 修复：真机截图里键盘调节面板底部提示行小字被切掉一半——该行固定 20dp 高且带字体内边距，系统字体放大后文字行高超过固定高，溢出部分被卡片下缘裁掉。现提示行改为最小高度、按文字实际高生长并去掉字体内边距；标题行与三个滑杆行的标签、数值同类问题一并修
+- 修复：全输入法穷举同类截断（固定高容器装放大字）——候选栏拼音段/候选/空态提示、工具栏文字胶囊、九键左列音节与数字键盘标点列、符号页签与分页条、常用语/剪贴板与表情页签、语言大按钮、键盘选择面板、全部候选面板、网格按钮的字号一律按容器高与系统字体缩放封顶，字再大也不被裁；键帽字号封顶同步计入系统字体缩放；按键气泡改按文字实测宽高定尺寸；左列音节另按列宽封顶，长音节不再横向溢出
+- 修复：扩展面板标题行空距过大（真机截图三处：常用语/键盘选择/表情）——标题行大内边距叠字体内边距，系统字体放大后整行虚高，标题与下方内容之间空出一大截。现标题行去掉字体内边距、收紧上下内边距并竖直居中，语言面板分组标签与语音面板同类大空距一并收紧，所有面板密度对齐主键盘
+- 新增：自定义皮肤（工具箱 → 自定义皮肤）——键盘背景、按键底色、按键文字、强调色各一排色板，点选即存盘生效，可恢复默认配色；工具箱「皮肤」项在自定义生效时显示「自定义」，开夜间时优先夜间、关夜间恢复自定义，切换预设皮肤不清空自定义；自定义配色随备份导出/恢复，设置页跟随当前皮肤/夜间/自定义取色
+- 说明：debug 测试构建，未经真机验证
 
 ### [0.1.2.1] — 2027-01-02
 
@@ -356,7 +364,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.1 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.2 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -404,7 +412,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.1 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.2 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -424,7 +432,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.1):
+Verified against the actual code (0.1.2.2):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -479,7 +487,15 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.1 is 0.1.2.2).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.2 is 0.1.2.3).
+
+### [0.1.2.2] — 2027-01-02
+
+- Fixed: a real-device screenshot showed the hint line at the bottom of the keyboard-adjustment panel clipped in half — the row was a fixed 20dp tall with font padding included, so when the system font scale grew, the text line exceeded the row and the overflow was cut off by the card's bottom edge. The hint row now uses a minimum height that grows with the actual text height and drops font padding; the same issue in the title row and the three slider rows' labels/values is fixed too
+- Fixed: audited the whole IME for the same clipping class (enlarged text inside fixed-height containers) — candidate-bar pinyin segments/candidates/empty hint, toolbar text pills, the nine-key left syllable column and numeric-keypad punctuation column, symbol tabs and pager, phrase/clipboard and emoji tabs, language big buttons, the keyboard-choice panel, the all-candidates panel, and grid buttons now cap text size by container height and system font scale so text is never clipped at any size; key-cap text caps now include the system font scale; the key bubble sizes itself from measured text; left-column syllables are additionally capped by column width so long syllables never overflow horizontally
+- Fixed: oversized gaps in expanded panels (three real-device screenshots: phrases, keyboard choice, emoji) — the panel title row stacked large fixed padding on top of font padding, so at enlarged system font scales the row ballooned and left a big empty gap between the title/tool row and the content below. The title row now drops font padding, tightens vertical padding, and centers vertically; the same oversized gaps in the language panel's section labels and the voice panel are tightened too, aligning every panel's density with the main keyboard
+- Added: custom skin (Toolbox → Custom skin) — swatch rows for keyboard background, key background, key text, and accent; tapping a swatch saves and applies immediately, with a restore-default action. The Toolbox skin item shows "Custom" while overrides are active; night mode takes precedence while on and custom colors return when it is off; switching preset skins does not clear custom colors. Custom colors ride along in backup export/restore, and the settings page now follows the current skin/night/custom colors
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.7] — 2027-01-02
 

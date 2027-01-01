@@ -1,6 +1,7 @@
 package com.zilo1002.shuxie
 
 import com.zilo1002.shuxie.ime.Design
+import com.zilo1002.shuxie.ime.KeyboardGeometry
 import com.zilo1002.shuxie.ime.Skins
 import com.zilo1002.shuxie.ime.Symbols
 import org.junit.Assert.assertEquals
@@ -43,6 +44,43 @@ class DesignTest {
         assertTrue(Design.syllableTextSize("xiao") > Design.syllableTextSize("chuang"))
         assertTrue(Design.syllableTextSize("zhuang") < Design.syllableTextSize("ni"))
         assertTrue(Design.syllableTextSize("zhuang") >= 11f)
+    }
+
+    @Test
+    fun keyTextSizeCapsWithSystemFontScale() {
+        // 系统字体放大（sp 实际占高同比例变大）时键帽字封顶须同步收紧，极端组合也不裁切
+        for (sys in listOf(1f, 1.3f, 1.5f)) {
+            for (fontScale in listOf(0.8f, 1.4f)) {
+                for (heightScale in listOf(0.7f, 1.0f, 1.5f)) {
+                    for (hasSub in listOf(true, false)) {
+                        val size = Design.keyTextSizeSp(
+                            if (hasSub) Design.TEXT_KEY_SUB_MAIN
+                            else Design.TEXT_KEY_SINGLE,
+                            fontScale, heightScale, hasSub, sys
+                        )
+                        val sub = if (hasSub) {
+                            Design.keySubTextSizeSp(size, sys)
+                        } else {
+                            0f
+                        }
+                        val textH = (size * 1.18f + sub * 1.18f) * sys
+                        val keyH = KeyboardGeometry.KEY_HEIGHT_DP * heightScale
+                        assertTrue(
+                            "系统缩放$sys 字高 $textH 超键高 $keyH " +
+                                "(font=$fontScale h=$heightScale sub=$hasSub size=$size sub=$sub)",
+                            textH <= keyH - 6f + 0.01f
+                        )
+                        assertTrue("主字字号异常: $size", size > 0f)
+                    }
+                }
+            }
+        }
+        // 系统缩放为 1 时与旧四参行为一致
+        assertEquals(
+            Design.TEXT_KEY_SUB_MAIN,
+            Design.keyTextSizeSp(Design.TEXT_KEY_SUB_MAIN, 1f, 1f, true),
+            0.01f
+        )
     }
 
     @Test
@@ -126,6 +164,34 @@ class DesignTest {
         assertTrue(Symbols.LONG_PRESS.values.all { it.isNotEmpty() })
         // 空分类兜底一页：分页代码用 lastIndex 做 coerceIn 时不能拿到 -1
         assertEquals(listOf(""), Symbols.pages(Symbols.Category("空", "")))
+    }
+
+    @Test
+    fun customSkinOverridesApplyAndDerive() {
+        val base = Skins.ALL[0]
+        // 未自定义：原样返回
+        assertEquals(base, Skins.applyCustom(base, 0, 0, 0, 0))
+        val darkBg = 0xFF141416.toInt()
+        val customKeyBg = 0xFF3C4A63.toInt()
+        val custom = Skins.applyCustom(
+            base, darkBg, customKeyBg, 0xFFFFFFFF.toInt(), 0xFFB5533C.toInt()
+        )
+        assertEquals(darkBg, custom.bg)
+        assertEquals(customKeyBg, custom.keyBg)
+        assertEquals(0xFFB5533C.toInt(), custom.accent)
+        // 深底时候选/工具栏文字派生为浅色，在深底上可见
+        assertTrue(Design.luminance(custom.candidateText) > 0.5f)
+        assertTrue(Design.luminance(custom.toolbarText) > 0.5f)
+        // 功能键底随按键底色派生（向背景混），不留旧色
+        assertEquals(Design.blend(customKeyBg, darkBg, 0.28f), custom.funcKeyBg)
+        // 浅底派生深色文字
+        val light = Skins.applyCustom(base, 0xFFFFFFFF.toInt(), 0, 0, 0)
+        assertTrue(Design.luminance(light.candidateText) < 0.5f)
+        // 文字色同时作用普通键与功能键，其余字段不动
+        val textCustom = Skins.applyCustom(base, 0, 0, 0xFF6E1F1F.toInt(), 0)
+        assertEquals(0xFF6E1F1F.toInt(), textCustom.keyText)
+        assertEquals(0xFF6E1F1F.toInt(), textCustom.funcKeyText)
+        assertEquals(base.keyBg, textCustom.keyBg)
     }
 
     @Test

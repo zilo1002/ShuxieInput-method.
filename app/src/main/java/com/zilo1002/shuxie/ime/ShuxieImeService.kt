@@ -150,7 +150,7 @@ class ShuxieImeService : InputMethodService() {
 
     private enum class Panel {
         NONE, TOOLBOX, PHRASES, EMOJI, SYMBOLS, CANDIDATES, ADJUST, VOICE,
-        TOOLBAR_CUSTOM, MORE, LANG, KEYBOARDS
+        TOOLBAR_CUSTOM, MORE, LANG, KEYBOARDS, CUSTOM_SKIN
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -254,8 +254,29 @@ class ShuxieImeService : InputMethodService() {
 
     // ---------------- 视图构建 ----------------
 
-    private fun skin(): Skin = Skins.get(settings.skin, settings.nightMode)
+    private fun skin(): Skin {
+        val base = Skins.get(settings.skin, settings.nightMode)
+        // 夜间优先于自定义：开夜间必黑，关夜间恢复自定义/预设皮肤
+        return if (settings.nightMode) {
+            base
+        } else {
+            Skins.applyCustom(
+                base, settings.customBg, settings.customKeyBg,
+                settings.customKeyText, settings.customAccent
+            )
+        }
+    }
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
+
+    private fun systemFontScale(): Float =
+        resources.configuration.fontScale.takeIf { it.isFinite() && it > 0f } ?: 1f
+
+    /** 固定高容器里的文字防裁：实际行高 ≈ 字号 × 系统字体缩放 × 1.18，
+     *  字号不许让行高超过容器高（多行时按行数分摊），再放大也不被裁。 */
+    private fun fitTextSp(desiredSp: Float, containerDp: Float, lines: Int = 1): Float {
+        val cap = containerDp / (1.18f * systemFontScale() * lines.coerceAtLeast(1))
+        return minOf(desiredSp, cap)
+    }
 
     /**
      * 设计系统字体：内置 Noto Sans CJK SC 子集（BundledFont）。
@@ -429,7 +450,7 @@ class ShuxieImeService : InputMethodService() {
                 // 九键/全键是高频入口：浅色胶囊 + 中等字重，一眼找得到
                 TextView(this).apply {
                     text = toolbarLabel(id)
-                    textSize = Design.TEXT_TOOLBAR * settings.fontScale
+                    textSize = fitTextSp(Design.TEXT_TOOLBAR * settings.fontScale, 34f)
                     applyFont(medium = true)
                     setTextColor(skin().funcKeyText)
                     gravity = Gravity.CENTER
@@ -558,11 +579,11 @@ class ShuxieImeService : InputMethodService() {
         if (existing != null) {
             (existing.parent as? ViewGroup)?.removeView(existing)
             existing.text = cand.word
-            existing.textSize = (if (index == 0) {
+            existing.textSize = fitTextSp((if (index == 0) {
                 Design.TEXT_CANDIDATE_FIRST
             } else {
                 Design.TEXT_CANDIDATE
-            }) * settings.fontScale
+            }) * settings.fontScale, 34f)
             existing.setTextColor(if (index == 0) sk.accent else sk.candidateText)
             if (existing.tag != sk) {
                 existing.tag = sk
@@ -579,11 +600,11 @@ class ShuxieImeService : InputMethodService() {
         val tv = TextView(this).apply {
             tag = sk
             text = cand.word
-            textSize = (if (index == 0) {
+            textSize = fitTextSp((if (index == 0) {
                 Design.TEXT_CANDIDATE_FIRST
             } else {
                 Design.TEXT_CANDIDATE
-            }) * settings.fontScale
+            }) * settings.fontScale, 34f)
             // 首选克制强调：强调色文字 + 浅色底 + 中等字重
             applyFont(medium = index == 0)
             setTextColor(if (index == 0) sk.accent else sk.candidateText)
@@ -645,10 +666,11 @@ class ShuxieImeService : InputMethodService() {
                     settings.incognito -> "无痕模式"
                     else -> "舒写 · ${settings.lang.label}"
                 }
-                textSize = Design.TEXT_PINYIN * settings.fontScale
+                textSize = fitTextSp(Design.TEXT_PINYIN * settings.fontScale, Design.BAR_HEIGHT_DP)
                 applyFont()
                 setTextColor(Design.textTertiary(skin()))
                 gravity = Gravity.CENTER_VERTICAL
+                includeFontPadding = false
                 setPadding(dp(8f), 0, dp(8f), 0)
             }
             row.addView(toolboxButton(), LinearLayout.LayoutParams(
@@ -716,7 +738,7 @@ class ShuxieImeService : InputMethodService() {
                     editSegment?.end == seg.end && segments.size > 1
                 val chip = TextView(this).apply {
                     text = syl
-                    textSize = Design.TEXT_PINYIN * settings.fontScale
+                    textSize = fitTextSp(Design.TEXT_PINYIN * settings.fontScale, Design.BAR_PINYIN_ROW_DP)
                     applyFont(medium = selected || lockedPart)
                     setTextColor(
                         if (selected || lockedPart) {
@@ -756,10 +778,11 @@ class ShuxieImeService : InputMethodService() {
                 if (index < syllables.size - 1) {
                     chips.addView(TextView(this).apply {
                         text = "'"
-                        textSize = Design.TEXT_PINYIN * settings.fontScale
+                        textSize = fitTextSp(Design.TEXT_PINYIN * settings.fontScale, Design.BAR_PINYIN_ROW_DP)
                         applyFont()
                         setTextColor(Design.textTertiary(skin()))
                         gravity = Gravity.CENTER
+                        includeFontPadding = false
                     }, LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -1223,7 +1246,7 @@ class ShuxieImeService : InputMethodService() {
                 else -> Design.TEXT_KEY_MULTI
             },
             settings.fontScale, settings.keyHeightScale * rows,
-            key.sub.isNotEmpty()
+            key.sub.isNotEmpty(), systemFontScale()
         )
         fun line(text: String, sizeSp: Float, color: Int, medium: Boolean, tag: String) =
         TextView(this).apply {
@@ -1235,6 +1258,7 @@ class ShuxieImeService : InputMethodService() {
             gravity = Gravity.CENTER
             maxLines = 1
             setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
             setLineSpacing(0f, 1.0f)
             setPadding(dp(1f), 0, dp(1f), 0)
@@ -1258,7 +1282,7 @@ class ShuxieImeService : InputMethodService() {
             contentDescription = key.desc.ifEmpty { key.label }
             if (key.sub.isNotEmpty()) {
                 addView(line(
-                    key.sub, Design.keySubTextSizeSp(mainSize),
+                    key.sub, Design.keySubTextSizeSp(mainSize, systemFontScale()),
                     Design.textTertiary(s), false, "key_sub"
                 ))
             }
@@ -1320,7 +1344,6 @@ class ShuxieImeService : InputMethodService() {
      */
     private fun showKeyBubble(anchor: View, text: String) {
         val s = skin()
-        val bubbleHeight = dp(56f)
         val content = bubbleContent
             ?: TextView(this).apply { bubbleContent = this }
         content.text = text
@@ -1330,6 +1353,10 @@ class ShuxieImeService : InputMethodService() {
         content.setTextColor(s.keyText)
         content.gravity = Gravity.CENTER
         content.includeFontPadding = false
+        content.maxLines = 1
+        content.setSingleLine(true)
+        content.ellipsize = android.text.TextUtils.TruncateAt.END
+        content.setPadding(dp(12f), 0, dp(12f), 0)
         if (content.tag != s) {
             content.tag = s
             content.background = GradientDrawable().apply {
@@ -1338,7 +1365,16 @@ class ShuxieImeService : InputMethodService() {
                 setStroke(dp(1f), Design.hairline(s))
             }
         }
-        val width = if (anchor.width > 0) anchor.width else dp(56f)
+        // 气泡按文字实测宽高定尺寸：系统字体放大时不再被固定 56dp 高切掉
+        val bubbleHeight = maxOf(
+            dp(56f), (content.textSize * 1.35f).toInt() + dp(12f)
+        )
+        val textWidthPx = content.paint.measureText(text) +
+            text.length * content.letterSpacing * content.textSize
+        val width = maxOf(
+            if (anchor.width > 0) anchor.width else dp(56f),
+            (textWidthPx + dp(24f)).toInt()
+        )
         val popup = bubblePopup ?: PopupWindow(content, width, bubbleHeight, false).apply {
             isTouchable = false
             elevation = dp(6f).toFloat()
@@ -1455,6 +1491,7 @@ class ShuxieImeService : InputMethodService() {
             Panel.MORE -> buildMorePanel(area)
             Panel.LANG -> buildLangPanel(area)
             Panel.KEYBOARDS -> buildKeyboardsPanel(area)
+            Panel.CUSTOM_SKIN -> buildCustomSkinPanel(area)
             Panel.VOICE -> buildVoicePanel(area)
             Panel.NONE -> buildKeys(area)
         }
@@ -1706,17 +1743,31 @@ class ShuxieImeService : InputMethodService() {
         TextView(this).apply {
             text = label
             // 音节按长度给字号：zhang/chuang 不截断、不挤满列宽；标点保持 16
-            textSize = (if (label.all { it in 'a'..'z' }) {
+            val desiredSp = (if (label.all { it in 'a'..'z' }) {
                     Design.syllableTextSize(label)
                 } else {
                     16f
                 }) * settings.fontScale
+            // 防裁：竖高按项高封顶，横宽按列宽封顶（长音节最易溢出列宽）
+            val itemHeightDp = (KeyboardGeometry.keyHeightDp(
+                3, settings.keyHeightScale
+            ) + KeyboardGeometry.GAP_DP - 20f) / 4f
+            var fittedSp = fitTextSp(desiredSp, itemHeightDp.coerceAtLeast(18f))
+            if (label.all { it in 'a'..'z' }) {
+                val columnWidthDp = resources.displayMetrics.widthPixels /
+                    resources.displayMetrics.density * 0.9f / 5.0f - 6f
+                val horizontalCapSp = columnWidthDp /
+                    (0.62f * systemFontScale() * label.length.coerceAtLeast(1))
+                fittedSp = minOf(fittedSp, horizontalCapSp)
+            }
+            textSize = fittedSp.coerceAtLeast(7f)
             applyFont(medium = highlighted)
             // 选中态克制：强调色字 + 浅色底，不整块饱和绿
             setTextColor(if (highlighted) skin().accent else skin().funcKeyText)
             gravity = Gravity.CENTER
             maxLines = 1
             setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
             setPadding(dp(1f), 0, dp(1f), 0)
             background = pressedBackground(
@@ -1842,7 +1893,12 @@ class ShuxieImeService : InputMethodService() {
         listOf("，", "。", "？", "！").forEach { punct ->
             leftInner.addView(TextView(this).apply {
                     text = punct
-                    textSize = 16f * settings.fontScale
+                    textSize = fitTextSp(
+                        16f * settings.fontScale,
+                        (KeyboardGeometry.keyHeightDp(
+                            3, settings.keyHeightScale
+                        ) + KeyboardGeometry.GAP_DP) / 4f
+                    )
                     applyFont(medium = true)
                     setTextColor(skin().funcKeyText)
                     gravity = Gravity.CENTER
@@ -1909,7 +1965,7 @@ class ShuxieImeService : InputMethodService() {
             val selected = index == symbolCategory
             tabs.addView(TextView(this).apply {
                 text = cat.name
-                textSize = Design.TEXT_TAB * settings.fontScale
+                textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 36f)
                 applyFont(medium = selected)
                 setTextColor(if (selected) s.accent else Design.textSecondary(s))
                 gravity = Gravity.CENTER
@@ -1948,7 +2004,7 @@ class ShuxieImeService : InputMethodService() {
         val pager = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun pagerButton(label: String, enabled: Boolean, action: () -> Unit) = TextView(this).apply {
             text = label
-            textSize = Design.TEXT_TAB * settings.fontScale
+            textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 34f)
             applyFont(medium = true)
             setTextColor(if (enabled) s.accent else Design.textTertiary(s))
             gravity = Gravity.CENTER
@@ -1962,7 +2018,7 @@ class ShuxieImeService : InputMethodService() {
         }, LinearLayout.LayoutParams(0, dp(34f), 1f))
         pager.addView(TextView(this).apply {
             text = "%d / %d".format(symbolPageIndex + 1, pages.size)
-            textSize = Design.TEXT_TAB * settings.fontScale
+            textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 34f)
             applyFont()
             setTextColor(Design.textSecondary(s))
             gravity = Gravity.CENTER
@@ -1987,7 +2043,9 @@ class ShuxieImeService : InputMethodService() {
     // ---------------- 面板 ----------------
 
     private fun panelTitle(area: LinearLayout, title: String) {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        }
         val tv = TextView(this).apply {
             text = title
             textSize = Design.TEXT_PANEL_TITLE * settings.fontScale
@@ -1997,7 +2055,8 @@ class ShuxieImeService : InputMethodService() {
             setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14f), dp(10f), dp(6f), dp(8f))
+            includeFontPadding = false
+            setPadding(dp(14f), dp(6f), dp(6f), dp(4f))
         }
         row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val back = TextView(this).apply {
@@ -2006,7 +2065,8 @@ class ShuxieImeService : InputMethodService() {
             applyFont(medium = true)
             setTextColor(skin().accent)
             gravity = Gravity.CENTER
-            setPadding(dp(14f), dp(12f), dp(14f), dp(8f))
+            includeFontPadding = false
+            setPadding(dp(14f), dp(6f), dp(14f), dp(4f))
             isClickable = true
             setOnClickListener { panel = Panel.NONE; rebuildKeyboard(); rebuildCandidates()}
         }
@@ -2028,12 +2088,14 @@ class ShuxieImeService : InputMethodService() {
                 val btn = TextView(this).apply {
                     text = label
                     // 图标+文字两行（工具箱）或单行短标签；绝不竖排断行挤成一团
-                    textSize = (when {
+                    val desiredSp = (when {
                             label.contains("\n") -> Design.TEXT_PANEL_SMALL
                             label.length > 6 -> Design.TEXT_PANEL_SMALL
                             label.length > 4 -> Design.TEXT_TAB
                             else -> Design.TEXT_PANEL_ITEM
                         }) * settings.fontScale
+                    val lineCount = if (label.contains("\n") || label.length > 6) 2 else 1
+                    textSize = fitTextSp(desiredSp, heightDp, lineCount)
                     applyFont()
                     setTextColor(skin().keyText)
                     gravity = Gravity.CENTER
@@ -2067,6 +2129,11 @@ class ShuxieImeService : InputMethodService() {
         panelTitle(area, "工具箱")
         // 项目顺序由 DropdownLogic.TOOLBOX_LABELS 定（更多设置在最后），
         // 动态状态（抬高数值/单手/夜间/繁体/皮肤名）拼在标签后面显示。
+        val skinLabel = when {
+            settings.nightMode -> "皮肤 夜间"
+            settings.hasCustomSkin -> "皮肤 自定义"
+            else -> "皮肤 ${Skins.ALL[settings.skin.coerceIn(0, Skins.ALL.size - 1)].name}"
+        }
         val actions = mapOf<String, Pair<String, () -> Unit>>(
             "键盘调节" to ("键盘调节" to {
                 adjustOriginal = AdjustLogic.Snapshot(
@@ -2093,10 +2160,13 @@ class ShuxieImeService : InputMethodService() {
                 settings.traditional = !settings.traditional
                 store.saveSettings(settings); rebuildKeyboard()
             }),
-            "皮肤" to ("皮肤 ${Skins.ALL[settings.skin.coerceIn(0, Skins.ALL.size - 1)].name}" to {
+            "皮肤" to (skinLabel to {
                 settings.skin = (settings.skin + 1) % Skins.ALL.size
                 settings.nightMode = false
                 store.saveSettings(settings); rebuildAll()
+            }),
+            "自定义皮肤" to ("自定义皮肤" to {
+                panel = Panel.CUSTOM_SKIN; rebuildKeyboard()
             }),
             "定制工具栏" to ("定制工具栏" to { panel = Panel.TOOLBAR_CUSTOM; rebuildKeyboard()}),
             "帮助与反馈" to ("帮助与反馈" to { openMain()}),
@@ -2105,7 +2175,7 @@ class ShuxieImeService : InputMethodService() {
         // 图标统一线条/几何字形，不用彩色 emoji
         val icons = mapOf(
             "键盘调节" to "⌨", "抬高" to "↑", "按键反馈" to "♪", "单手" to "◐",
-            "夜间" to "☾", "繁体" to "繁", "皮肤" to "◑", "定制工具栏" to "☰",
+            "夜间" to "☾", "繁体" to "繁", "皮肤" to "◑", "自定义皮肤" to "✦", "定制工具栏" to "☰",
             "帮助与反馈" to "?", "更多设置" to "⚙"
         )
         val items = DropdownLogic.TOOLBOX_LABELS.mapNotNull { label ->
@@ -2150,6 +2220,7 @@ class ShuxieImeService : InputMethodService() {
             applyFont(medium = true)
             setTextColor(skin().accent)
             gravity = Gravity.CENTER
+            includeFontPadding = false
             setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
             isClickable = true
             contentDescription = label
@@ -2172,7 +2243,9 @@ class ShuxieImeService : InputMethodService() {
                 applyFont(medium = true)
                 setTextColor(skin().candidateText)
                 gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(0, dp(Design.ADJUST_TITLE_DP), 1f))
+                includeFontPadding = false
+                minimumHeight = dp(Design.ADJUST_TITLE_DP)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         titleRow.addView(titleButton("完成") {
                 adjustOriginal = null
                 store.saveSettings(settings)
@@ -2199,13 +2272,17 @@ class ShuxieImeService : InputMethodService() {
                     applyFont(medium = true)
                     setTextColor(skin().candidateText)
                     gravity = Gravity.CENTER_VERTICAL
-                }, LinearLayout.LayoutParams(dp(40f), dp(Design.ADJUST_ROW_DP)))
+                    includeFontPadding = false
+                    minimumHeight = dp(Design.ADJUST_ROW_DP)
+                }, LinearLayout.LayoutParams(dp(40f), ViewGroup.LayoutParams.WRAP_CONTENT))
             val valueLabel = TextView(this).apply {
                 text = valueText()
                 textSize = Design.TEXT_PANEL_SMALL
                 applyFont()
                 setTextColor(Design.textSecondary(skin()))
                 gravity = Gravity.CENTER
+                includeFontPadding = false
+                minimumHeight = dp(Design.ADJUST_ROW_DP)
             }
             val seek = SeekBar(this).apply {
                 this.max = max
@@ -2233,7 +2310,7 @@ class ShuxieImeService : InputMethodService() {
                 0, dp(Design.ADJUST_ROW_DP), 1f
             ))
             row.addView(valueLabel, LinearLayout.LayoutParams(
-                dp(48f), dp(Design.ADJUST_ROW_DP)
+                dp(48f), ViewGroup.LayoutParams.WRAP_CONTENT
             ))
             card.addView(row, matchWrap())
         }
@@ -2254,7 +2331,7 @@ class ShuxieImeService : InputMethodService() {
             { "${settings.raiseDp}dp" }
         ) { settings.raiseDp = AdjustLogic.raiseFromProgress(it) }
 
-        // 提示行：说明 + 恢复默认，一行 22dp
+        // 提示行：说明 + 恢复默认；行高为最小高度，系统字体放大时按文字实际高生长，不被卡片下缘切掉
         val hintRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2266,7 +2343,9 @@ class ShuxieImeService : InputMethodService() {
                 applyFont()
                 setTextColor(Design.textSecondary(skin()))
                 gravity = Gravity.CENTER_VERTICAL
-            }, LinearLayout.LayoutParams(0, dp(Design.ADJUST_HINT_DP), 1f))
+                includeFontPadding = false
+                minimumHeight = dp(Design.ADJUST_HINT_DP)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         hintRow.addView(titleButton("恢复默认") {
                 settings.keyHeightScale = 1f
                 settings.fontScale = 1f
@@ -2424,7 +2503,10 @@ class ShuxieImeService : InputMethodService() {
                 }
                 val btn = TextView(this).apply {
                     text = label
-                    textSize = Design.TEXT_PANEL_ITEM * settings.fontScale
+                    textSize = fitTextSp(
+                        Design.TEXT_PANEL_ITEM * settings.fontScale, 84f,
+                        if (choice.implemented) 2 else 3
+                    )
                     setLineSpacing(dp(2f).toFloat(), 1.1f)
                     applyFont(medium = selected)
                     setTextColor(
@@ -2492,13 +2574,13 @@ class ShuxieImeService : InputMethodService() {
                     textSize = Design.TEXT_TAB * settings.fontScale
                     applyFont()
                     setTextColor(Design.textSecondary(skin()))
-                    setPadding(dp(14f), dp(8f), dp(14f), dp(2f))
+                    setPadding(dp(14f), dp(4f), dp(14f), dp(2f))
                 }, matchWrap())
         }
         fun bigButton(label: String, selected: Boolean, action: () -> Unit): TextView =
         TextView(this).apply {
             text = if (selected) "✓ $label" else label
-            textSize = 17f * settings.fontScale
+            textSize = fitTextSp(17f * settings.fontScale, 54f)
             applyFont(medium = selected)
             setTextColor(if (selected) skin().accent else skin().keyText)
             gravity = Gravity.CENTER
@@ -2554,7 +2636,7 @@ class ShuxieImeService : InputMethodService() {
             val selected = cat == clipCategory
             tabRow.addView(TextView(this).apply {
                     text = cat
-                    textSize = Design.TEXT_TAB * settings.fontScale
+                    textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 36f)
                     applyFont(medium = selected)
                     setTextColor(if (selected) skin().accent else Design.textSecondary(skin()))
                     gravity = Gravity.CENTER
@@ -2572,7 +2654,7 @@ class ShuxieImeService : InputMethodService() {
         }
         tabRow.addView(TextView(this).apply {
                 text = "编辑"
-                textSize = Design.TEXT_TAB * settings.fontScale
+                textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 36f)
                 applyFont(medium = true)
                 setTextColor(skin().accent)
                 gravity = Gravity.CENTER
@@ -2706,7 +2788,7 @@ class ShuxieImeService : InputMethodService() {
             val selected = cat.label == emojiCategory
             tabRow.addView(TextView(this).apply {
                     text = cat.label
-                    textSize = Design.TEXT_TAB * settings.fontScale
+                    textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 36f)
                     applyFont(medium = selected)
                     setTextColor(if (selected) skin().accent else Design.textSecondary(skin()))
                     gravity = Gravity.CENTER
@@ -3026,6 +3108,100 @@ class ShuxieImeService : InputMethodService() {
         rebuildCandidates()
     }
 
+    /** 自定义皮肤：背景/按键底/按键文字/强调四排色板，点选即存盘生效，可恢复默认。
+     *  内容套滚动区与键盘区等高，不把面板撑出屏幕；夜间优先于自定义（色板点选会关夜间）。 */
+    private fun buildCustomSkinPanel(area: LinearLayout) {
+        panelTitle(area, "自定义皮肤")
+        val scroll = ScrollView(this)
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun sectionLabel(text: String) {
+            container.addView(TextView(this).apply {
+                    this.text = text
+                    textSize = Design.TEXT_TAB * settings.fontScale
+                    applyFont()
+                    setTextColor(Design.textSecondary(skin()))
+                    includeFontPadding = false
+                    setPadding(dp(14f), dp(6f), dp(14f), dp(2f))
+                }, matchWrap())
+        }
+        fun swatchRow(current: Int, colors: List<Int>, onPick: (Int) -> Unit) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            colors.forEach { color ->
+                val selected = color == current
+                row.addView(TextView(this).apply {
+                        text = if (selected) "✓" else ""
+                        textSize = fitTextSp(Design.TEXT_PANEL_ITEM * settings.fontScale, 40f)
+                        applyFont(medium = true)
+                        setTextColor(
+                            if (Design.luminance(color) > 0.5f) 0xFF2B2620.toInt()
+                            else 0xFFFFFFFF.toInt()
+                        )
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(Design.RADIUS_CARD).toFloat()
+                            setColor(color)
+                            setStroke(
+                                dp(if (selected) 2f else 1f),
+                                if (selected) skin().accent else Design.hairline(skin())
+                            )
+                        }
+                        isClickable = true
+                        contentDescription = "颜色 #%06X".format(color and 0xFFFFFF)
+                        setOnClickListener {
+                            feedback()
+                            onPick(color)
+                            rebuildAll()
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(40f), 1f).apply {
+                        setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
+                    })
+            }
+            container.addView(row, matchWrap())
+        }
+        fun applyCustom(
+            bg: Int = settings.customBg, keyBg: Int = settings.customKeyBg,
+            keyText: Int = settings.customKeyText, accent: Int = settings.customAccent
+        ) {
+            settings.customBg = bg; settings.customKeyBg = keyBg
+            settings.customKeyText = keyText; settings.customAccent = accent
+            settings.nightMode = false
+            store.saveSettings(settings)
+        }
+        sectionLabel("键盘背景")
+        swatchRow(settings.customBg, Skins.CUSTOM_BG_COLORS) { applyCustom(bg = it) }
+        sectionLabel("按键底色")
+        swatchRow(settings.customKeyBg, Skins.CUSTOM_KEY_BG_COLORS) { applyCustom(keyBg = it) }
+        sectionLabel("按键文字")
+        swatchRow(settings.customKeyText, Skins.CUSTOM_KEY_TEXT_COLORS) { applyCustom(keyText = it) }
+        sectionLabel("强调色（首选候选/选中态）")
+        swatchRow(settings.customAccent, Skins.CUSTOM_ACCENT_COLORS) { applyCustom(accent = it) }
+        container.addView(TextView(this).apply {
+                text = "恢复默认配色"
+                textSize = fitTextSp(Design.TEXT_PANEL_ITEM * settings.fontScale, 48f)
+                applyFont(medium = true)
+                setTextColor(skin().accent)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                background = pressedBackground(
+                    skin().keyBg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
+                )
+                isClickable = true
+                contentDescription = "恢复默认配色"
+                setOnClickListener {
+                    feedback()
+                    applyCustom(bg = 0, keyBg = 0, keyText = 0, accent = 0)
+                    rebuildAll()
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)
+            ).apply { setMargins(dp(14f), dp(10f), dp(14f), dp(10f)) })
+        scroll.addView(container)
+        area.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(4) + dp(10f)
+        ))
+    }
+
     private fun buildVoicePanel(area: LinearLayout) {
         panelTitle(area, "语音输入")
         val elapsed = ((System.currentTimeMillis() - voiceStartedAt) / 1000)
@@ -3037,7 +3213,7 @@ class ShuxieImeService : InputMethodService() {
             applyFont(medium = true)
             setTextColor(skin().accent)
             gravity = Gravity.CENTER
-            setPadding(dp(16f), dp(18f), dp(16f), dp(6f))
+            setPadding(dp(16f), dp(10f), dp(16f), dp(6f))
         }
         area.addView(status, matchWrap())
         val partial = TextView(this).apply {
@@ -3048,7 +3224,7 @@ class ShuxieImeService : InputMethodService() {
                 if (voicePartial.isBlank()) Design.textTertiary(skin()) else skin().candidateText
             )
             gravity = Gravity.CENTER
-            setPadding(dp(16f), dp(6f), dp(16f), dp(18f))
+            setPadding(dp(16f), dp(6f), dp(16f), dp(10f))
         }
         area.addView(partial, matchWrap())
         val items = listOf<Pair<String, () -> Unit>>(
@@ -3077,7 +3253,7 @@ class ShuxieImeService : InputMethodService() {
                     textSize = Design.TEXT_PANEL_SMALL * settings.fontScale
                     applyFont(medium = true)
                     setTextColor(Design.textSecondary(skin()))
-                    setPadding(dp(14f), dp(8f), dp(14f), dp(2f))
+                    setPadding(dp(14f), dp(4f), dp(14f), dp(2f))
                 }, matchWrap())
         }
         // 按显示宽度打包：每行容量 10 单位，候选占 max(2, 字数+1) 单位
@@ -3116,7 +3292,7 @@ class ShuxieImeService : InputMethodService() {
                 val units = maxOf(2, cand.word.length + 1).coerceAtMost(10)
                 row.addView(TextView(this).apply {
                         text = cand.word
-                        textSize = Design.TEXT_CANDIDATE * settings.fontScale
+                        textSize = fitTextSp(Design.TEXT_CANDIDATE * settings.fontScale, 52f)
                         applyFont(medium = isFirst)
                         setTextColor(if (isFirst) skin().accent else skin().candidateText)
                         gravity = Gravity.CENTER
