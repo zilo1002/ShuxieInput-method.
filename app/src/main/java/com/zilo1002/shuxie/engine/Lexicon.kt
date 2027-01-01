@@ -27,9 +27,12 @@ class Lexicon private constructor(
         byPinyin = entries.groupBy { it.pinyin }
             .mapValues { (_, v) -> v.sortedByDescending { it.freq } }
         sortedPinyins = byPinyin.keys.sorted()
-        byInitials = entries.groupBy { initialsOf(it.pinyin) }
+        // 首字母/九键码按拼音缓存：不同拼音数远少于词条数，避免逐条重复切分
+        val initialsCache = HashMap<String, String>()
+        val t9Cache = HashMap<String, String>()
+        byInitials = entries.groupBy { initialsCache.getOrPut(it.pinyin) { initialsOf(it.pinyin) } }
             .mapValues { (_, v) -> v.sortedByDescending { it.freq }.take(60) }
-        byT9 = entries.groupBy { t9Code(it.pinyin) }
+        byT9 = entries.groupBy { t9Cache.getOrPut(it.pinyin) { t9Code(it.pinyin) } }
             .mapValues { (_, v) -> v.sortedByDescending { it.freq }.take(80) }
         sortedT9Codes = byT9.keys.sorted()
     }
@@ -112,8 +115,11 @@ class Lexicon private constructor(
             'w' to '9', 'x' to '9', 'y' to '9', 'z' to '9'
         )
 
-        fun t9Code(pinyin: String): String =
-            pinyin.map { T9[it] ?: it }.joinToString("")
+        fun t9Code(pinyin: String): String {
+            val sb = StringBuilder(pinyin.length)
+            for (c in pinyin) sb.append(T9[c] ?: c)
+            return sb.toString()
+        }
 
         fun score(freq: Int): Double = ln(freq.toDouble() + 1.0)
 
@@ -122,13 +128,16 @@ class Lexicon private constructor(
             val map = HashMap<Pair<String, String>, Int>()
             fun readInto(reader: BufferedReader) {
                 reader.forEachLine { line ->
-                    val p = line.split('\t')
-                    if (p.size >= 3) {
-                        val freq = p[2].toIntOrNull() ?: return@forEachLine
-                        val key = p[0] to p[1]
-                        val old = map[key]
-                        if (old == null || freq > old) map[key] = freq
-                    }
+                    // 手工切 tab，避免每行 split 分配数组（10 万行量级）
+                    val t1 = line.indexOf('\t')
+                    if (t1 <= 0) return@forEachLine
+                    val t2 = line.indexOf('\t', t1 + 1)
+                    if (t2 <= t1) return@forEachLine
+                    val freq = line.substring(t2 + 1).trim().toIntOrNull()
+                        ?: return@forEachLine
+                    val key = line.substring(0, t1) to line.substring(t1 + 1, t2)
+                    val old = map[key]
+                    if (old == null || freq > old) map[key] = freq
                 }
             }
             // 自动识别 gzip 或纯文本

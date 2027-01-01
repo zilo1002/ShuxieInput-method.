@@ -175,20 +175,19 @@ class PinyinEngine(
                 val hits = lexicon.exact(sub)
                 if (hits.isEmpty()) continue
                 val top = hits.first()
-                // 每多切一刀罚分，鼓励长词
-                val s = bestScore[i] + Lexicon.score(top.freq) - 2.5
+                val s = bestScore[i] + segmentScore(top)
                 if (s > bestScore[i + len]) {
                     bestScore[i + len] = s
                     bestWords[i + len] = bestWords[i]!! + top.word
                 }
             }
-            // 单字兜底
+            // 单字兜底（拼音只有 1 个字母等情况）
             for (len in 1..minOf(6, n - i)) {
                 val sub = input.substring(i, i + len)
                 val hits = lexicon.exact(sub).filter { it.word.length == 1 }
                 if (hits.isEmpty()) continue
                 val top = hits.first()
-                val s = bestScore[i] + Lexicon.score(top.freq) * 0.6 - 3.5
+                val s = bestScore[i] + Lexicon.score(top.freq) * 0.6 - WORD_PENALTY - 1.0
                 if (s > bestScore[i + len]) {
                     bestScore[i + len] = s
                     bestWords[i + len] = bestWords[i]!! + top.word
@@ -198,20 +197,34 @@ class PinyinEngine(
         val out = ArrayList<Candidate>()
         val full = bestWords[n]
         if (full != null && full.size >= 2) {
-            out += Candidate(full.joinToString(""), n, bestScore[n] + 5.0, input)
+            out += Candidate(full.joinToString(""), n, sentenceScore(bestScore[n], full.size), input)
         }
-        // 首词候选：最长前缀词
+        // 首词候选：最长前缀词。只消耗部分输入，排序低于整句/整词候选，
+        // 否则打完整句时首选只剩第一个词。
         for (len in minOf(20, n - 1) downTo 3) {
             val sub = input.substring(0, len)
             val hits = lexicon.exact(sub)
             if (hits.isNotEmpty()) {
                 val top = hits.first()
-                out += Candidate(top.word, len, Lexicon.score(top.freq) + 1.0, sub)
+                out += Candidate(top.word, len, Lexicon.score(top.freq) * 0.75, sub)
                 break
             }
         }
         return out
     }
+
+    /**
+     * 整句切分中一段的分数：ln(词频) 减去每词固定罚分，多字词再给长度奖励。
+     * 罚分必须足够大：旧计分（每词只罚 2.5）下，把整句切成一串高频单字
+     * （如「我西啊嗯去她法嗯」）总分反而最高，整句首选全是拼凑字。
+     * 参数用 20 句日常句子拼音在真实词库上模拟调过（见 0.1.1.2 记录）。
+     */
+    private fun segmentScore(entry: LexEntry): Double =
+        Lexicon.score(entry.freq) - WORD_PENALTY + (entry.word.length - 1) * WORD_LENGTH_BONUS
+
+    /** 整句候选的最终分数：与精确整词（ln 词频 + 6）同一量级比较。 */
+    private fun sentenceScore(dpScore: Double, wordCount: Int): Double =
+        SENTENCE_BASE + dpScore / maxOf(1, wordCount)
 
     /**
      * 九键候选：digits 为 2-9 数字串。
@@ -260,9 +273,9 @@ class PinyinEngine(
                 val hits = lexicon.byT9(digits.substring(i, i + len))
                 if (hits.isEmpty()) continue
                 val top = hits.first()
-                // 切分计分必须打折：多段常见字分数相加会虚高，
-                // 否则 xin+ni+huo 这类拼凑会压过「中国」这样的精确整词。
-                val s = bestScore[i] + Lexicon.score(top.freq) * 0.55 - 4.0
+                // 与全键整句同一套计分：每词固定罚分 + 多字词长度奖励，
+                // 否则切成一串高频单字的拼凑会压过真正的整句/整词。
+                val s = bestScore[i] + segmentScore(top)
                 if (s > bestScore[i + len]) {
                     bestScore[i + len] = s
                     bestWords[i + len] = prev + (top.word to top.pinyin)
@@ -273,7 +286,8 @@ class PinyinEngine(
         val full = bestWords[n]
         if (full != null && full.size >= 2) {
             out += Candidate(
-                full.joinToString("") { it.first }, n, bestScore[n] + 3.0,
+                full.joinToString("") { it.first }, n,
+                sentenceScore(bestScore[n], full.size),
                 full.joinToString("") { it.second }
             )
         }
@@ -285,7 +299,7 @@ class PinyinEngine(
                 // 首词只消耗部分数字，排序必须低于整串精确词，
                 // 否则「你」会压过打完 64426 的「你好」。
                 out += Candidate(
-                    top.word, len, Lexicon.score(top.freq) * 0.8 - 2.0, top.pinyin
+                    top.word, len, Lexicon.score(top.freq) * 0.75, top.pinyin
                 )
                 break
             }
@@ -328,6 +342,11 @@ class PinyinEngine(
 
     companion object {
         fun logScore(freq: Int): Double = ln(freq.toDouble() + 1.0)
+
+        // 整句切分计分参数（真实词库 20 句日常拼音模拟调参，0.1.1.2）
+        private const val WORD_PENALTY = 14.0
+        private const val WORD_LENGTH_BONUS = 2.0
+        private const val SENTENCE_BASE = 14.0
     }
 }
 
@@ -354,5 +373,20 @@ object T9Input {
         }
         composing.isEmpty() -> Result("", " ")
         else -> Result(composing)
+    }
+}
+
+/**
+ * 组合态中切换语言/键盘时，中文组字怎么上屏（纯逻辑，可单元测试）：
+ * 有消耗全部输入的候选就上屏首选汉字（不丢字、不用拼音/数字凑数）；
+ * 全键无候选时原样上屏拼音；九键无候选时不上屏数字串。
+ * 只上屏一次，调用方上屏后必须清空组合态，避免重复。
+ */
+object ComposingCommit {
+    fun chinese(composing: String, candidates: List<Candidate>, nineKey: Boolean): String {
+        if (composing.isEmpty()) return ""
+        val full = candidates.firstOrNull { it.consumed >= composing.length }
+        if (full != null) return full.word
+        return if (nineKey) "" else composing
     }
 }

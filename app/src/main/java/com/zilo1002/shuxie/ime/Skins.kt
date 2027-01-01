@@ -18,10 +18,11 @@ data class Skin(
 object Skins {
     val ALL: List<Skin> = listOf(
         Skin(
-            "宣纸", Color.parseColor("#EFE9DF"), Color.parseColor("#FFFFFF"),
-            Color.parseColor("#2B2B2B"), Color.parseColor("#DDD3C2"),
+            // 默认皮肤「宣纸」：暖纸底 + 纯白键 + 浅驼功能键 + 深绿强调，克制耐看
+            "宣纸", Color.parseColor("#F1EBE0"), Color.parseColor("#FFFFFF"),
+            Color.parseColor("#2B2620"), Color.parseColor("#E3D9C7"),
             Color.parseColor("#4A4234"), Color.parseColor("#2E5E4E"),
-            Color.parseColor("#2B2B2B"), Color.parseColor("#5A5142")
+            Color.parseColor("#2B2620"), Color.parseColor("#6B6152")
         ),
         Skin(
             "青瓷", Color.parseColor("#DCE8E2"), Color.parseColor("#F7FBF8"),

@@ -9,18 +9,9 @@ import org.json.JSONObject
 import kotlin.math.ln
 import kotlin.math.max
 
-enum class Lang(val code: String, val label: String) {
-    ZH("zh", "中"), EN("en", "EN"), DE("de", "DE"), JA("ja", "日"), KO("ko", "한");
-
-    companion object {
-        fun fromCode(code: String?): Lang = entries.firstOrNull { it.code == code } ?: ZH
-    }
-}
-
-enum class KeyboardMode { FULL, NINE }
-
 data class Settings(
     var lang: Lang = Lang.ZH,
+    var lastForeignLang: Lang = Lang.EN, // 点按中/英键互切的对象
     var keyboardMode: KeyboardMode = KeyboardMode.FULL,
     var skin: Int = 0,
     var nightMode: Boolean = false,
@@ -59,6 +50,9 @@ class Store(context: Context) : PersonalAdjuster {
     fun loadSettings(): Settings {
         val s = Settings()
         s.lang = Lang.fromCode(prefs.getString("lang", "zh"))
+        s.lastForeignLang = LangSwitch.sanitizeLastForeign(
+            Lang.fromCode(prefs.getString("lastforeign", "en"))
+        )
         s.keyboardMode =
             if (prefs.getString("kbmode", "full") == "nine") KeyboardMode.NINE else KeyboardMode.FULL
         s.skin = prefs.getInt("skin", 0)
@@ -90,6 +84,7 @@ class Store(context: Context) : PersonalAdjuster {
     fun saveSettings(s: Settings) {
         prefs.edit()
             .putString("lang", s.lang.code)
+            .putString("lastforeign", LangSwitch.sanitizeLastForeign(s.lastForeignLang).code)
             .putString("kbmode", if (s.keyboardMode == KeyboardMode.NINE) "nine" else "full")
             .putInt("skin", s.skin)
             .putBoolean("night", s.nightMode)

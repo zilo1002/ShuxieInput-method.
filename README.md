@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.1 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.2 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.1 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.2 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -187,6 +187,20 @@ ShuxieInput-method./
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
 
+### [0.1.1.2] — 2027-01-01
+
+- 改进：中/英键点按只在中文与上次外语间一键互切（不再五种轮换），键面显示「中/EN」式去向；长按打开大号选择面板，中/英/德/日/韩与九键/全键一屏点选、当前项高亮；工具栏语言/九键全键改为醒目胶囊按钮；组合态中切换先上屏首选汉字，不丢字
+- 修复：选词排序——整句连拼计分重做（每词固定罚分 + 多字词长度奖励），不再被高频单字拼凑压过；日常句子拼音模拟验收首选 20/20（0.1.1.1 为 2/20）；补常用词加权（便宜、号码、天气、中文等）
+- 改进：按键按下高亮、字号层级与间距调整、默认皮肤「宣纸」配色微调；打字时不再每按一键重建整个键盘，词库加载减少重复计算
+- 说明：debug 测试构建，未经真机验证
+
+### [0.1.1.2] — 2027-01-01
+
+- Improved: tapping the Chinese/foreign key now toggles in one tap between Chinese and the last-used foreign language (no more five-language cycling), with the destination shown on the key (e.g. 中/EN); long-press opens a large selection panel with Chinese/English/German/Japanese/Korean and 9-key/full-key on one screen, current choice highlighted; toolbar language and keyboard-type entries are now prominent pill buttons; switching mid-composition commits the top Chinese candidate first, so no text is lost
+- Fixed: candidate ranking — sentence concatenation scoring redone (fixed per-word penalty plus multi-character word bonus) so high-frequency single-character soup no longer wins; top candidate on a 20-sentence everyday-pinyin simulation went from 2/20 to 20/20; common-word boosts added （便宜， 号码， 天气， 中文， etc.)
+- Improved: key press highlighting, type-size hierarchy and spacing, default “宣纸” skin colors refined; typing no longer rebuilds the whole keyboard on every keystroke, and lexicon loading does less repeated work
+- Note: debug test build, not yet verified on a real device
+
 ### [0.1.1.1] — 2027-01-01
 
 - 修复：九键打字只出数字、不出汉字候选。九键候选改为精确词 + 前缀补全 + 连拼切分，打字中途（如 nihao 打到 644）也有候选；组字区显示首选候选拼音而非数字串
@@ -234,7 +248,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.1 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.2 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -282,7 +296,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.1 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.2 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 

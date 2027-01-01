@@ -4,7 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
@@ -33,9 +35,11 @@ import android.widget.Toast
 import com.zilo1002.shuxie.MainActivity
 import com.zilo1002.shuxie.data.KeyboardMode
 import com.zilo1002.shuxie.data.Lang
+import com.zilo1002.shuxie.data.LangSwitch
 import com.zilo1002.shuxie.data.Settings
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Candidate
+import com.zilo1002.shuxie.engine.ComposingCommit
 import com.zilo1002.shuxie.engine.Hangul
 import com.zilo1002.shuxie.engine.Kana
 import com.zilo1002.shuxie.engine.Lexicon
@@ -151,8 +155,13 @@ class ShuxieImeService : InputMethodService() {
             variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS
         ) {
             settings.lang = Lang.EN
+            settings.lastForeignLang = Lang.EN
         } else if (settings.rememberLangPerApp && !numericMode) {
-            store.langForApp(currentPackage)?.let { settings.lang = it }
+            store.langForApp(currentPackage)?.let {
+                settings.lang = it
+                settings.lastForeignLang =
+                    LangSwitch.lastForeignAfterSelect(it, settings.lastForeignLang)
+            }
         }
         clearComposing(commit = false)
         panel = Panel.NONE
@@ -199,7 +208,7 @@ class ShuxieImeService : InputMethodService() {
         column.addView(toolbarRow, matchWrap())
 
         composingLabel = TextView(this).apply {
-            textSize = 13f * settings.fontScale
+            textSize = 14f * settings.fontScale
             setTextColor(skin().accent)
             setPadding(dp(12f), dp(2f), dp(12f), 0)
             visibility = View.GONE
@@ -255,7 +264,7 @@ class ShuxieImeService : InputMethodService() {
         "toolbox" -> "⌄"
         "phrases" -> "常用语"
         "emoji" -> "😀"
-        "lang" -> settings.lang.label
+        "lang" -> LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang)
         "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键" else "全键"
         "clipboard" -> "剪贴"
         "symbols" -> "符"
@@ -267,12 +276,35 @@ class ShuxieImeService : InputMethodService() {
         "toolbox" -> "工具箱"
         "phrases" -> "常用语"
         "emoji" -> "表情"
-        "lang" -> "语言切换：${settings.lang.label}"
-        "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键，点按切全键" else "全键，点按切九键"
+        "lang" -> "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘"
+        "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键键盘，点按切全键，长按选择语言和键盘" else "全键键盘，点按切九键，长按选择语言和键盘"
         "clipboard" -> "剪贴板"
         "symbols" -> "符号"
         "settings" -> "设置"
         else -> id
+    }
+
+    /** 按下高亮背景：普通态原色，按下态同色加深/变亮，圆角统一。 */
+    private fun pressedBackground(color: Int, radius: Float): StateListDrawable {
+        fun shape(c: Int) = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(c)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), shape(shade(color)))
+            addState(intArrayOf(), shape(color))
+        }
+    }
+
+    private fun shade(color: Int): Int {
+        val luminance = (0.299 * Color.red(color) + 0.587 * Color.green(color) +
+            0.114 * Color.blue(color)) / 255.0
+        val f = if (luminance > 0.5) 0.86f else 1.35f
+        return Color.rgb(
+            (Color.red(color) * f).toInt().coerceIn(0, 255),
+            (Color.green(color) * f).toInt().coerceIn(0, 255),
+            (Color.blue(color) * f).toInt().coerceIn(0, 255)
+        )
     }
 
     private fun rebuildToolbar() {
@@ -281,10 +313,12 @@ class ShuxieImeService : InputMethodService() {
         row.setBackgroundColor(skin().bg)
         val items = settings.toolbarItems.ifEmpty { Settings.DEFAULT_TOOLBAR }
         for (id in items) {
+            val prominent = id == "lang" || id == "mode"
             val btn = TextView(this).apply {
                 text = toolbarLabel(id)
-                textSize = 14f * settings.fontScale
-                setTextColor(skin().toolbarText)
+                textSize = (if (prominent) 15.5f else 15f) * settings.fontScale
+                if (prominent) setTypeface(typeface, Typeface.BOLD)
+                setTextColor(if (prominent) skin().funcKeyText else skin().toolbarText)
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setSingleLine(true)
@@ -292,17 +326,25 @@ class ShuxieImeService : InputMethodService() {
                 setPadding(dp(2f), 0, dp(2f), 0)
                 isClickable = true
                 contentDescription = toolbarDesc(id)
+                if (prominent) {
+                    // 语言/键盘切换是高频入口：做成醒目胶囊按钮，一眼找得到、热区够大
+                    background = pressedBackground(skin().funcKeyBg, dp(16f).toFloat())
+                }
                 setOnClickListener { onToolbar(id) }
-                if (id == "lang") {
+                if (id == "lang" || id == "mode") {
                     setOnLongClickListener { panel = Panel.LANG; rebuildKeyboard(); true }
                 }
             }
             val weight = when (id) {
-                "phrases", "mode" -> 1.3f
-                "emoji", "lang", "toolbox" -> 0.8f
+                "phrases" -> 1.3f
+                "mode" -> 1.25f
+                "lang" -> 1.25f
+                "emoji", "toolbox" -> 0.8f
                 else -> 1f
             }
-            row.addView(btn, LinearLayout.LayoutParams(0, dp(40f), weight))
+            val lp = LinearLayout.LayoutParams(0, dp(42f), weight)
+            if (prominent) lp.setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
+            row.addView(btn, lp)
         }
     }
 
@@ -313,15 +355,11 @@ class ShuxieImeService : InputMethodService() {
             "phrases", "clipboard" -> togglePanel(Panel.PHRASES)
             "emoji" -> togglePanel(Panel.EMOJI)
             "symbols" -> togglePanel(Panel.SYMBOLS)
-            "lang" -> cycleLang()
-            "mode" -> {
-                commitComposingRaw()
-                settings.keyboardMode =
-                    if (settings.keyboardMode == KeyboardMode.NINE) KeyboardMode.FULL
-                    else KeyboardMode.NINE
-                store.saveSettings(settings)
-                rebuildAll()
-            }
+            "lang" -> toggleLang()
+            "mode" -> setKeyboardMode(
+                if (settings.keyboardMode == KeyboardMode.NINE) KeyboardMode.FULL
+                else KeyboardMode.NINE
+            )
             "settings" -> openMain()
         }
     }
@@ -331,23 +369,30 @@ class ShuxieImeService : InputMethodService() {
         rebuildKeyboard()
     }
 
-    private fun cycleLang() {
+    /** 点按中/英键：中文与上次外语一键互切，不再五种轮换。 */
+    private fun toggleLang() {
+        setLang(LangSwitch.toggleTarget(settings.lang, settings.lastForeignLang))
+    }
+
+    private fun setLang(lang: Lang) {
+        // 组合态中切换：先把组字上屏（中文上首选汉字），不丢字、不重复
         commitComposingRaw()
-        val langs = Lang.entries
-        settings.lang = langs[(langs.indexOf(settings.lang) + 1) % langs.size]
+        settings.lang = lang
+        settings.lastForeignLang =
+            LangSwitch.lastForeignAfterSelect(lang, settings.lastForeignLang)
         store.saveSettings(settings)
-        if (settings.rememberLangPerApp) store.rememberLangForApp(currentPackage, settings.lang)
+        if (settings.rememberLangPerApp) store.rememberLangForApp(currentPackage, lang)
         panel = Panel.NONE
         symbolsPage = false
         rebuildAll()
     }
 
-    private fun setLang(lang: Lang) {
+    private fun setKeyboardMode(mode: KeyboardMode) {
         commitComposingRaw()
-        settings.lang = lang
+        settings.keyboardMode = mode
         store.saveSettings(settings)
-        if (settings.rememberLangPerApp) store.rememberLangForApp(currentPackage, lang)
         panel = Panel.NONE
+        symbolsPage = false
         rebuildAll()
     }
 
@@ -379,7 +424,7 @@ class ShuxieImeService : InputMethodService() {
                     settings.incognito -> "无痕模式"
                     else -> "舒写 · ${settings.lang.label}"
                 }
-                textSize = 13f * settings.fontScale
+                textSize = 14f * settings.fontScale
                 setTextColor(skin().toolbarText)
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(12f), 0, dp(12f), 0)
@@ -392,7 +437,7 @@ class ShuxieImeService : InputMethodService() {
         if (composingText.isNotEmpty()) {
             val comp = TextView(this).apply {
                 text = composingText
-                textSize = 13f * settings.fontScale
+                textSize = 14f * settings.fontScale
                 setTextColor(skin().accent)
                 gravity = Gravity.CENTER_VERTICAL
                 maxLines = 1
@@ -416,6 +461,7 @@ class ShuxieImeService : InputMethodService() {
                 if (index == 0) setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 setPadding(dp(12f), 0, dp(12f), 0)
+                background = pressedBackground(skin().bg, dp(10f).toFloat())
                 isClickable = true
                 contentDescription = "候选 ${cand.word}"
                 setOnClickListener { pickCandidate(cand) }
@@ -556,7 +602,9 @@ class ShuxieImeService : InputMethodService() {
         val text = when (settings.lang) {
             Lang.JA -> if (composing.isEmpty()) "" else Kana.finalize(composing)
             Lang.KO -> hangulState.display()
-            Lang.ZH -> if (settings.keyboardMode == KeyboardMode.NINE) "" else composing
+            Lang.ZH -> ComposingCommit.chinese(
+                composing, candidates, settings.keyboardMode == KeyboardMode.NINE
+            )
             else -> composing
         }
         composing = ""
@@ -581,6 +629,7 @@ class ShuxieImeService : InputMethodService() {
 
     private fun pickCandidate(cand: Candidate) {
         feedback()
+        val shiftWasOn = shiftOn
         val consumed = cand.consumed.coerceIn(0, composing.length)
         val remaining = composing.substring(consumed)
         val pinyinForLearn = cand.pinyin.ifEmpty { composing.substring(0, consumed) }
@@ -594,9 +643,14 @@ class ShuxieImeService : InputMethodService() {
             composing = ""
             if (!capsLock) shiftOn = false
         }
+        val wasCandidatesPanel = panel == Panel.CANDIDATES
+        val shiftChanged = (settings.lang == Lang.EN || settings.lang == Lang.DE) &&
+            shiftWasOn && !capsLock
         panel = Panel.NONE
         updateComposing()
-        rebuildKeyboard()
+        // 普通选词不重建整个键盘（每按一次重建是卡顿来源）；只有从全部候选
+        // 面板选词、或大小写状态变了才需要重建
+        if (wasCandidatesPanel || shiftChanged) rebuildKeyboard()
     }
 
     private fun onSpace() {
@@ -662,9 +716,10 @@ class ShuxieImeService : InputMethodService() {
                     val result = Hangul.input(hangulState, jamo)
                     if (result.committed.isNotEmpty()) commitText(result.committed)
                     hangulState = result.state
+                    val shiftChanged = shiftOn && !capsLock
                     if (!capsLock) shiftOn = false
                     updateComposing()
-                    rebuildKeyboard()
+                    if (shiftChanged) rebuildKeyboard()
                 }
             }
             settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE -> {
@@ -696,9 +751,10 @@ class ShuxieImeService : InputMethodService() {
                 val c = if (shiftOn || capsLock) ch.uppercaseChar() else ch
                 if (ch.isLetter() || ch in "äöüß") {
                     composing += c
+                    val shiftChanged = shiftOn && !capsLock
                     if (!capsLock) shiftOn = false
                     updateComposing()
-                    rebuildKeyboard()
+                    if (shiftChanged) rebuildKeyboard()
                 } else {
                     commitComposingRaw()
                     commitText(c.toString())
@@ -760,10 +816,9 @@ private fun keyHeight(rows: Int = 1): Int =
 
 private fun keyView(key: Key, rows: Int = 1): TextView {
 val s = skin()
-val bg = GradientDrawable().apply {
-cornerRadius = dp(7f).toFloat()
-setColor(if (key.func) s.funcKeyBg else s.keyBg)
-}
+val bg = pressedBackground(
+if (key.func) s.funcKeyBg else s.keyBg, dp(8f).toFloat()
+)
 return TextView(this).apply {
 if (key.sub.isNotEmpty()) {
 val full = key.sub + "\n" + key.label
@@ -774,7 +829,12 @@ setLineSpacing(0f, 0.95f)
 } else {
 text = key.label
 }
-textSize = (if (key.label.length > 2) 14f else 18f) * settings.fontScale
+textSize = (when {
+key.sub.isNotEmpty() -> 17f
+key.label.length == 1 -> 20f
+key.label.length == 2 -> 16f
+else -> 15f
+}) * settings.fontScale
 setTextColor(if (key.func) s.funcKeyText else s.keyText)
 gravity = Gravity.CENTER
 maxLines = if (key.sub.isNotEmpty()) 2 else 1
@@ -783,7 +843,7 @@ background = bg
 isClickable = true
 contentDescription = key.desc.ifEmpty { key.label }
 val lp = LinearLayout.LayoutParams(0, keyHeight(rows), key.weight)
-lp.setMargins(dp(2.5f), dp(3f), dp(2.5f), dp(3f))
+lp.setMargins(dp(2f), dp(2.5f), dp(2f), dp(2.5f))
 layoutParams = lp
 setOnClickListener { key.action() }
 when {
@@ -984,7 +1044,12 @@ val keys = ArrayList<Key>()
 keys += Key("符", weight = 1.2f, func = true) {
 feedback(); symbolsPage = true; rebuildKeyboard()
 }
-keys += Key(settings.lang.label, weight = 1.2f, func = true) { cycleLang()}
+keys += Key(
+LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang),
+weight = 1.35f, func = true,
+desc = "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘",
+longAction = { panel = Panel.LANG; rebuildKeyboard() }
+) { toggleLang() }
 keys += Key(punct[0].first, func = true) { onPunctuation(punct[0].second)}
 keys += Key(
 if (settings.lang == Lang.ZH) "空格" else "␣",
@@ -1033,10 +1098,7 @@ textSize = 18f * settings.fontScale
 setTextColor(skin().funcKeyText)
 gravity = Gravity.CENTER
 includeFontPadding = false
-background = GradientDrawable().apply {
-cornerRadius = dp(7f).toFloat()
-setColor(skin().funcKeyBg)
-}
+background = pressedBackground(skin().funcKeyBg, dp(8f).toFloat())
 isClickable = true
 contentDescription = "标点 $punct"
 setOnClickListener { onPunctuation(punct) }
@@ -1080,10 +1142,10 @@ feedback(); numericPage = true; rebuildKeyboard()
 }), 3, 1)
 cell(keyView(Key("␣", sub = "0", desc = "空格") { onSpace() }), 3, 2, weight = 2f)
 cell(keyView(Key(
-if (settings.lang == Lang.ZH) "中/英" else settings.lang.label,
-func = true, desc = "语言切换：${settings.lang.label}，长按选择语言",
+LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang),
+func = true, desc = "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘",
 longAction = { panel = Panel.LANG; rebuildKeyboard() }
-) { cycleLang() }), 3, 3)
+) { toggleLang() }), 3, 3)
 
 area.addView(grid, matchWrap())
 }
@@ -1169,13 +1231,10 @@ val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
 chunk.forEach { (label, action) ->
 val btn = TextView(this).apply {
 text = label
-textSize = 14f * settings.fontScale
+textSize = 15f * settings.fontScale
 setTextColor(skin().keyText)
 gravity = Gravity.CENTER
-background = GradientDrawable().apply {
-cornerRadius = dp(8f).toFloat()
-setColor(skin().keyBg)
-}
+background = pressedBackground(skin().keyBg, dp(10f).toFloat())
 isClickable = true
 contentDescription = label
 setOnClickListener { feedback(); action()}
@@ -1324,15 +1383,61 @@ gridButtons(area, items, columns = 4)
 }
 
 private fun buildLangPanel(area: LinearLayout) {
-panelTitle(area, "选择语言")
-val items = listOf(
-"中文拼音" to { setLang(Lang.ZH)},
-"English" to { setLang(Lang.EN)},
-"Deutsch" to { setLang(Lang.DE)},
-"日本語" to { setLang(Lang.JA)},
-"한국어" to { setLang(Lang.KO)}
+panelTitle(area, "语言与键盘")
+fun sectionLabel(text: String) {
+area.addView(TextView(this).apply {
+this.text = text
+textSize = 14f * settings.fontScale
+setTextColor(skin().toolbarText)
+setPadding(dp(14f), dp(6f), dp(14f), dp(1f))
+}, matchWrap())
+}
+fun bigButton(label: String, selected: Boolean, action: () -> Unit): TextView =
+TextView(this).apply {
+text = if (selected) "✓ $label" else label
+textSize = 18f * settings.fontScale
+if (selected) setTypeface(typeface, Typeface.BOLD)
+setTextColor(if (selected) Color.WHITE else skin().keyText)
+gravity = Gravity.CENTER
+includeFontPadding = false
+background = pressedBackground(
+if (selected) skin().accent else skin().keyBg, dp(12f).toFloat()
 )
-gridButtons(area, items, columns = 3)
+isClickable = true
+contentDescription = label + if (selected) "，当前" else ""
+setOnClickListener { feedback(); action() }
+val lp = LinearLayout.LayoutParams(0, dp(54f), 1f)
+lp.setMargins(dp(4f), dp(3f), dp(4f), dp(3f))
+layoutParams = lp
+}
+fun buttonRow(buttons: List<TextView>) {
+val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+buttons.forEach { row.addView(it) }
+area.addView(row, matchWrap())
+}
+sectionLabel("语言（点选即切换；选的外语会成为中/英键互切对象）")
+val langNames = mapOf(
+Lang.ZH to "中文拼音", Lang.EN to "English", Lang.DE to "Deutsch",
+Lang.JA to "日本語", Lang.KO to "한국어"
+)
+val langButtons = LangSwitch.panelLanguages.map { lang ->
+bigButton(langNames[lang] ?: lang.label, settings.lang == lang) { setLang(lang) }
+}
+buttonRow(langButtons.take(3))
+buttonRow(langButtons.drop(3) + listOf(bigButton("中/英互切", false) { toggleLang() }))
+sectionLabel("中文键盘类型")
+buttonRow(LangSwitch.panelModes.map { mode ->
+bigButton(
+if (mode == KeyboardMode.NINE) "九键" else "全键",
+settings.keyboardMode == mode
+) { setKeyboardMode(mode) }
+})
+area.addView(TextView(this).apply {
+text = "小提示：点按键盘上的中/英键，一下在中文和上次外语间切换；长按打开本面板。"
+textSize = 14f * settings.fontScale
+setTextColor(skin().toolbarText)
+setPadding(dp(14f), dp(8f), dp(14f), dp(10f))
+}, matchWrap())
 }
 
 private fun buildPhrasesPanel(area: LinearLayout) {
@@ -1344,7 +1449,7 @@ longPress: ((String) -> Unit)? = null): LinearLayout {
 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL}
 col.addView(TextView(this).apply {
 text = title
-textSize = 13f * settings.fontScale
+textSize = 14f * settings.fontScale
 setTextColor(skin().toolbarText)
 setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
 })
