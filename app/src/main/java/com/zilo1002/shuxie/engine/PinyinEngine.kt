@@ -677,11 +677,11 @@ class PinyinEngine(
         // 是 cheng 不是 bi/ci）：短前缀单字（24->比/此）分数必须随剩余
         // 位数与音节长度差大幅衰减，否则长串组字时无关单字压过整句
         // 候选（Lee 实机：cheng'qi'fen'd 候选全是比/别/此/被）。
+        // 无元音音节（ng/hm 等）同样计入首音节长度，否则其单字在长串里出不来。
         val firstSylLens = lexicon.syllables
             .filter { syl ->
                 val code = Lexicon.t9Code(syl)
-                code.length in 2 until digits.length && digits.startsWith(code) &&
-                    syl.any { it in "aeiouv" }
+                code.length in 2 until digits.length && digits.startsWith(code)
             }
             .map { it.length }.toSet()
         val maxFirstSylLen = firstSylLens.maxOrNull() ?: 0
@@ -1087,6 +1087,23 @@ object T9Filter {
             out.removeAt(out.lastIndex)
         }
         return out
+    }
+
+    /**
+     * 选词消耗了 [consumed] 位数字后，保留仍然完整的锁定音节：
+     * 消耗恰好停在音节边界上时，边界之后的锁定继续有效；消耗切进
+     * 某个锁定音节中间时，剩余锁定与新数字串对不齐，全部解除。
+     */
+    fun dropConsumed(locked: List<String>, consumed: Int): List<String> {
+        var acc = 0
+        var idx = 0
+        while (idx != locked.size) {
+            val len = Lexicon.t9Code(locked[idx]).length
+            if (acc + len > consumed) break
+            acc += len
+            idx++
+        }
+        return if (acc == consumed) locked.drop(idx) else emptyList()
     }
 
     /** 点选音节：追加锁定；若点的正是已锁定的最后一个音节则解除它（再点一次取消）。 */

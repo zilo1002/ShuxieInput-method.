@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,7 +14,7 @@ val decodeBundledFont by tasks.registering {
     doLast {
         val out = outputDir.get().asFile
         out.mkdirs()
-        val decoded = java.util.Base64.getMimeDecoder()
+        val decoded = Base64.getMimeDecoder()
             .decode(source.asFile.readText())
         out.resolve("shuxie-sans.otf").writeBytes(decoded)
     }

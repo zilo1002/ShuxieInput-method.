@@ -57,13 +57,18 @@ class Store(context: Context) : PersonalAdjuster {
         )
         s.keyboardMode =
             if (prefs.getString("kbmode", "full") == "nine") KeyboardMode.NINE else KeyboardMode.FULL
-        s.skin = prefs.getInt("skin", 0)
+        s.skin = prefs.getInt("skin", 0).coerceAtLeast(0)
         s.nightMode = prefs.getBoolean("night", false)
         s.traditional = prefs.getBoolean("traditional", false)
-        s.oneHand = prefs.getInt("onehand", 0)
-        s.raiseDp = prefs.getInt("raise", 0)
-        s.keyHeightScale = prefs.getFloat("keyh", 1.0f)
-        s.fontScale = prefs.getFloat("font", 1.0f)
+        s.oneHand = prefs.getInt("onehand", 0).coerceIn(0, 2)
+        s.raiseDp = prefs.getInt("raise", 0).coerceIn(0, 56)
+        // 缩放存坏（如 0/NaN）会让键帽与文字消失到不可见，读入时钳到可用范围
+        val storedKeyH = prefs.getFloat("keyh", 1.0f)
+        s.keyHeightScale =
+            if (storedKeyH.isFinite()) storedKeyH.coerceIn(0.5f, 2f) else 1.0f
+        val storedFont = prefs.getFloat("font", 1.0f)
+        s.fontScale =
+            if (storedFont.isFinite()) storedFont.coerceIn(0.5f, 2f) else 1.0f
         s.sound = prefs.getBoolean("sound", false)
         s.vibrate = prefs.getBoolean("vibrate", true)
         s.incognito = prefs.getBoolean("incognito", false)
@@ -84,7 +89,9 @@ class Store(context: Context) : PersonalAdjuster {
             s.toolbarItems = if (tb == "toolbox,phrases,emoji,lang,mode") {
                 Settings.DEFAULT_TOOLBAR
             } else {
-                tb.split(",").filter { it.isNotEmpty() }
+                // 只留现行工具栏项并去重：存入未知 id 或重复 id 会画出空按钮/重复按钮
+                tb.split(",").filter { it in Settings.ALL_TOOLBAR }.distinct()
+                    .ifEmpty { Settings.DEFAULT_TOOLBAR }
             }
         }
         return s
@@ -223,12 +230,17 @@ class Store(context: Context) : PersonalAdjuster {
     }
 
     fun addUserWord(word: String, pinyin: String) {
+        putUserWord(word, pinyin)
+        savePersonal()
+    }
+
+    /** 不落盘版：批量导入时逐行 put、最后统一写盘，避免每行都全量序列化（O(n²)）。 */
+    private fun putUserWord(word: String, pinyin: String) {
         val pw = personal().getOrPut(word) { PersonalWord(pinyin, 0, System.currentTimeMillis()) }
         pw.pinyin = pinyin
         pw.userCreated = true
         pw.deleted = false
         pw.count = max(pw.count, 5)
-        savePersonal()
     }
 
     fun personalWordList(): List<Triple<String, String, Int>> =
@@ -371,13 +383,27 @@ class Store(context: Context) : PersonalAdjuster {
     }
 
     // ---------- 表情最近使用 ----------
-    fun recentEmoji(): List<String> =
-        prefs.getString("emoji_recent", "")?.split(",")?.filter { it.isNotEmpty() }
-            ?: emptyList()
+    fun recentEmoji(): List<String> {
+        val raw = prefs.getString("emoji_recent", "") ?: return emptyList()
+        if (raw.isEmpty()) return emptyList()
+        return try {
+            if (raw.startsWith("[")) {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).map { arr.optString(it) }
+                    .filter { it.isNotEmpty() }
+            } else {
+                // 旧格式（逗号拼接）继续能读，写入端已改 JSON
+                raw.split(",").filter { it.isNotEmpty() }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     fun addRecentEmoji(emoji: String) {
         val list = (listOf(emoji) + recentEmoji().filter { it != emoji }).take(24)
-        prefs.edit().putString("emoji_recent", list.joinToString(",")).apply()
+        // 存 JSON 数组：逗号拼接会让含逗号的表情（颜文字）被拆成几截上屏
+        prefs.edit().putString("emoji_recent", JSONArray(list).toString()).apply()
     }
 
     // ---------- 清除 ----------
@@ -479,10 +505,10 @@ class Store(context: Context) : PersonalAdjuster {
                     if (parts.size >= 2) {
                         val (a, b) = parts[0] to parts[1]
                         if (a.all { it in 'a'..'z' || it == '\'' }) {
-                            addUserWord(b, a.replace("'", ""))
+                            putUserWord(b, a.replace("'", ""))
                         } else {
                             val py = pinyinOf(a)
-                            if (py != null) addUserWord(a, py)
+                            if (py != null) putUserWord(a, py)
                         }
                         count++
                     }
@@ -490,12 +516,12 @@ class Store(context: Context) : PersonalAdjuster {
                 else -> {
                     val parts = line.split(Regex("\\s+")).filter { it.isNotEmpty() }
                     if (parts.size >= 2 && parts[0].all { it in 'a'..'z' }) {
-                        addUserWord(parts[1], parts[0])
+                        putUserWord(parts[1], parts[0])
                         count++
                     } else if (parts.size == 1) {
                         val py = pinyinOf(parts[0])
                         if (py != null) {
-                            addUserWord(parts[0], py)
+                            putUserWord(parts[0], py)
                             count++
                         }
                     }
@@ -503,6 +529,7 @@ class Store(context: Context) : PersonalAdjuster {
             }
             if (count > 20000) break
         }
+        savePersonal()
         savePhrases(newPhrases)
         return count
     }

@@ -29,7 +29,9 @@ object Symbols {
     val ROWS: List<String> = CATEGORIES[0].symbols.take(PAGE_SIZE).chunked(COLUMNS)
 
     /** 某分类的分页：每页 16 个（4 列 x 4 行），40 个分 3 页（16/16/8）。 */
-    fun pages(category: Category): List<String> = category.symbols.chunked(PAGE_SIZE)
+    fun pages(category: Category): List<String> =
+        // 空分类也兜底一页：调用方拿 lastIndex 做 coerceIn 时不能是 -1
+        if (category.symbols.isEmpty()) listOf("") else category.symbols.chunked(PAGE_SIZE)
 
     fun pageCount(category: Category): Int = pages(category).size
 

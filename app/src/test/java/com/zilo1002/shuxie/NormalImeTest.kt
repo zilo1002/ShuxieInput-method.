@@ -100,6 +100,27 @@ class NormalImeTest {
         assertEquals(listOf("ni"), T9Filter.toggleLock(emptyList(), "ni"))
         assertEquals(emptyList<String>(), T9Filter.toggleLock(listOf("ni"), "ni"))
         assertEquals(listOf("ni", "hao"), T9Filter.toggleLock(listOf("ni"), "hao"))
+        // 选词按消耗清锁定：边界消耗保留后续锁定，切进音节中间则全部解除
+        assertEquals(
+            listOf("tao", "jin"),
+            T9Filter.dropConsumed(listOf("lang", "tao", "jin"), 4)
+        )
+        assertEquals(
+            listOf("jin"),
+            T9Filter.dropConsumed(listOf("lang", "tao", "jin"), 7)
+        )
+        assertEquals(
+            emptyList<String>(),
+            T9Filter.dropConsumed(listOf("lang", "tao"), 2)
+        )
+        assertEquals(
+            listOf("ni"),
+            T9Filter.dropConsumed(listOf("ni"), 0)
+        )
+        assertEquals(
+            emptyList<String>(),
+            T9Filter.dropConsumed(listOf("ni"), 2)
+        )
     }
 
     // ---- B. 分词键 ----

@@ -23,6 +23,7 @@ import com.zilo1002.shuxie.data.Phrase
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.ime.BundledFont
+import kotlin.math.roundToInt
 
 /**
  * 舒写主界面：启用引导、试打、设置、常用语与个人词库管理、导入/导出。
@@ -79,12 +80,11 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        buildUi()
-    }
+    // 这里不要在 onResume 里 buildUi()：界面重建会清空试打框里打的字、
+    // 常用语/自造词输入框里未提交的输入，文件选择返回时还会把界面建两遍。
+    // 设置开关都在本页改、改时即存盘，不需要靠 onResume 刷新。
 
-    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
 
     private fun title(text: String, size: Float = 22f): TextView = TextView(this).apply {
         this.text = text
@@ -317,7 +317,9 @@ class MainActivity : Activity() {
         col.addView(newPinyin)
         col.addView(button("添加自造词") {
             val w = newWord.text.toString().trim()
+            // 与引擎归一口径一致：u:/ü 都写成 v，隔断符号去掉
             val py = newPinyin.text.toString().trim().lowercase()
+                .replace("u:", "v").replace('ü', 'v').replace("'", "")
             if (w.isEmpty() || py.isEmpty() || !py.all { it in 'a'..'z' }) {
                 toast("词和拼音都要填，拼音只用小写字母")
             } else {
@@ -391,15 +393,26 @@ class MainActivity : Activity() {
         try {
             when (requestCode) {
                 REQ_IMPORT -> {
-                    val text = contentResolver.openInputStream(uri)
-                        ?.bufferedReader()?.readText() ?: ""
-                    val count = if (text.trimStart().startsWith("{")) {
-                        store.importBackup(text)
-                    } else {
-                        store.importSogouText(text) { word -> pinyinOfWord(word) }
-                    }
-                    toast("导入完成：$count 条")
-                    buildUi()
+                    // 大词库导入（建词库索引 + 逐行解析）在主线程会卡死界面，
+                    // 放到后台线程跑，完成后再回主线程提示并刷新。
+                    Thread {
+                        try {
+                            val text = contentResolver.openInputStream(uri)?.use {
+                                it.bufferedReader().readText()
+                            } ?: ""
+                            val count = if (text.trimStart().startsWith("{")) {
+                                store.importBackup(text)
+                            } else {
+                                store.importSogouText(text) { word -> pinyinOfWord(word) }
+                            }
+                            runOnUiThread {
+                                toast("导入完成：$count 条")
+                                buildUi()
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread { toast("操作失败：${e.message}") }
+                        }
+                    }.start()
                 }
                 REQ_EXPORT -> {
                     contentResolver.openOutputStream(uri)?.use {
@@ -434,7 +447,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val REQ_IMPORT = 1001
-        private const val REQ_EXPORT = 1002
+        // 与麦克风权限请求码 1001 分开，免得两处 1001 混淆
+        private const val REQ_IMPORT = 2001
+        private const val REQ_EXPORT = 2002
     }
 }

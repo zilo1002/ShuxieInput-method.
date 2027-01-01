@@ -124,6 +124,8 @@ class DesignTest {
         // 长按变体存在且非空
         assertTrue(Symbols.LONG_PRESS.isNotEmpty())
         assertTrue(Symbols.LONG_PRESS.values.all { it.isNotEmpty() })
+        // 空分类兜底一页：分页代码用 lastIndex 做 coerceIn 时不能拿到 -1
+        assertEquals(listOf(""), Symbols.pages(Symbols.Category("空", "")))
     }
 
     @Test

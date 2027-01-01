@@ -20,6 +20,14 @@ ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
 KOTLINC="$KOTLINC_HOME/bin/kotlinc"
 STDLIB="$KOTLINC_HOME/lib/kotlin-stdlib.jar"
 
+# 版本号统一从 app/build.gradle.kts 读，避免脚本与 Gradle 工程两处写死、改一处漂移
+VERSION_CODE=$(grep -o 'versionCode = [0-9][0-9]*' "$ROOT/app/build.gradle.kts" | grep -o '[0-9][0-9]*$' || true)
+VERSION_NAME=$(grep -o 'versionName = "[^"]*"' "$ROOT/app/build.gradle.kts" | grep -o '"[^"]*"' | tr -d '"' || true)
+if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
+  echo "无法从 app/build.gradle.kts 读取版本号" >&2
+  exit 1
+fi
+
 # 保留已有 debug 签名，避免每次打包签名变化导致无法覆盖安装
 KEYSTORE_BACKUP=""
 if [ -f "$BUILD/debug.keystore" ]; then
@@ -50,8 +58,8 @@ base64 -d "$ROOT/app/src/main/font/shuxie-sans.otf.b64" > "$BUILD/assets/shuxie-
   --java "$BUILD/gen" \
   --min-sdk-version 35 \
   --target-sdk-version 35 \
-  --version-code 11 \
-  --version-name 0.1.1.9 \
+  --version-code "$VERSION_CODE" \
+  --version-name "$VERSION_NAME" \
   "$BUILD/res.zip"
 
 echo "== kotlinc =="
@@ -80,6 +88,6 @@ if [ ! -f "$BUILD/debug.keystore" ]; then
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 "$APKSIGNER" sign --ks "$BUILD/debug.keystore" --ks-pass pass:android \
-  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.9-debug.apk" "$BUILD/aligned.apk"
-"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.9-debug.apk" | head -5
-echo "APK: $BUILD/shuxie-v0.1.1.9-debug.apk"
+  --key-pass pass:android --out "$BUILD/shuxie-v$VERSION_NAME-debug.apk" "$BUILD/aligned.apk"
+"$APKSIGNER" verify --verbose "$BUILD/shuxie-v$VERSION_NAME-debug.apk" | head -5
+echo "APK: $BUILD/shuxie-v$VERSION_NAME-debug.apk"

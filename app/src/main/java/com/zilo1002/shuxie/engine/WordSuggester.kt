@@ -43,10 +43,12 @@ class S2T private constructor(private val map: Map<Char, Char>) {
 
     companion object {
         fun load(text: String): S2T {
+            // 先剥空白：文件尾随换行或将来改成每行一对时，不让空白把配对整体错位
+            val clean = text.filter { !it.isWhitespace() }
             val map = HashMap<Char, Char>()
             var i = 0
-            while (i + 1 < text.length) {
-                map[text[i]] = text[i + 1]
+            while (clean.length - i > 1) {
+                map[clean[i]] = clean[i + 1]
                 i += 2
             }
             return S2T(map)
