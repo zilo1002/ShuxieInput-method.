@@ -20,8 +20,18 @@ ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
 KOTLINC="$KOTLINC_HOME/bin/kotlinc"
 STDLIB="$KOTLINC_HOME/lib/kotlin-stdlib.jar"
 
+# 保留已有 debug 签名，避免每次打包签名变化导致无法覆盖安装
+KEYSTORE_BACKUP=""
+if [ -f "$BUILD/debug.keystore" ]; then
+  KEYSTORE_BACKUP="$(mktemp)"
+  cp "$BUILD/debug.keystore" "$KEYSTORE_BACKUP"
+fi
 rm -rf "$BUILD"
 mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
+if [ -n "$KEYSTORE_BACKUP" ]; then
+  cp "$KEYSTORE_BACKUP" "$BUILD/debug.keystore"
+  rm -f "$KEYSTORE_BACKUP"
+fi
 
 echo "== aapt2 compile/link =="
 "$AAPT2" compile --dir "$ROOT/app/src/main/res" -o "$BUILD/res.zip"
@@ -36,8 +46,8 @@ sed 's|<manifest |<manifest package="com.zilo1002.shuxie" |' \
   --java "$BUILD/gen" \
   --min-sdk-version 35 \
   --target-sdk-version 35 \
-  --version-code 1 \
-  --version-name 0.1.0 \
+  --version-code 2 \
+  --version-name 0.1.1 \
   "$BUILD/res.zip"
 
 echo "== kotlinc =="
@@ -62,6 +72,6 @@ if [ ! -f "$BUILD/debug.keystore" ]; then
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 "$APKSIGNER" sign --ks "$BUILD/debug.keystore" --ks-pass pass:android \
-  --key-pass pass:android --out "$BUILD/shuxie-v0.1.0-debug.apk" "$BUILD/aligned.apk"
-"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.0-debug.apk" | head -5
-echo "APK: $BUILD/shuxie-v0.1.0-debug.apk"
+  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1-debug.apk" "$BUILD/aligned.apk"
+"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1-debug.apk" | head -5
+echo "APK: $BUILD/shuxie-v0.1.1-debug.apk"

@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.0 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.0 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -185,6 +185,12 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
+### [0.1.1] — 2027-01-01
+
+- 修复：九键键盘按搜狗式 5 列布局重排（补 1 @/. 键、重输键、0 空格宽键、中/英键、符与 123、左列标点竖排跨 3 行、回车跨 2 行，数字小字在字母上方）
+- 修复：顶部工具栏改为紧凑单行不换行；候选栏与工具栏共用一行高度，空候选不再留白，键盘总高度恢复正常（全键同样生效）
+- 说明：debug 测试构建，未经真机验证
+
 ### [0.1.0] — 2027-01-01
 
 - 新增：第一版全部范围功能（拼音全键/九键、英文、德/日/韩基础切换、常用语与剪贴板、表情、工具箱、皮肤、模糊音、个人词库、搜狗文本导入、备份导出/导入、首次启用引导）
@@ -219,7 +225,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.0 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -267,7 +273,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.0 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -339,6 +345,12 @@ ShuxieInput-method./
 ```
 
 ## 📜 Version History
+
+### [0.1.1] — 2027-01-01
+
+- Fixed: 9-key keyboard rearranged into the Sogou-style 5-column layout (added 1 @/. key, retype key, wide 0 space key, Chinese/English key, symbol and 123 keys, vertical punctuation column spanning 3 rows, enter spanning 2 rows, small digits above letters)
+- Fixed: compact single-line toolbar with no wrapping; candidate bar and toolbar now share one row height, so empty candidates leave no blank space and total keyboard height is back to normal (full-key keyboard included)
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.0] — 2027-01-01
 
