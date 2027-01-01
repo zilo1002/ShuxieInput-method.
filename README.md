@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.2 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.3 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.2 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.3 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.2）：
+按实际代码核实（0.1.2.3）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -187,7 +187,15 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.2 的下一版是 0.1.2.3）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.3 的下一版是 0.1.2.4）。
+
+### [0.1.2.3] — 2027-01-02
+
+- 新增：键盘选择里的五种键盘全部接真实现，不再是「即将推出」占位卡——双拼（小鹤方案，每音节两键，解码后走现有拼音词库，选词后剩余拼音自动反编码续打）、笔画键盘（横竖撇捺折五键按笔顺输入，笔画序查表、错一笔也能模糊出字）、五笔键盘（86 版码表 9 万条，精确编码优先、前缀补全、z 为万能键）、半屏手写与全屏手写（书写板模板匹配识别，内置词库最常用约 1500 个单字模板，点选即上屏；全屏为输入法窗口内最大书写区）切换都在工具栏键盘选择面板
+- 修复：展开全部候选面板标题被省略号截断（「全部候选 · 长按置顶/…」）、标题行下方空距过大——标题缩短为「全部候选（长按菜单）」，过长面板标题自动降一号字，分区标签去掉字体内边距并收紧上下边距；语言面板分组标签同类字体内边距空距一并修
+- 改版：App 本体界面由挤成一页的长列表改六页分页（底部页签切换）——概览（启用引导+试打框）、键盘与皮肤（夜间模式/预设皮肤/自定义四色，与键盘工具箱是同一份设置）、输入设置（繁体/音效/振动/无痕/按应用记语言/模糊音）、词库（常用语+个人词库）、备份恢复（导入导出+隐私与数据清理）、关于（帮助+版本号）；全部原入口保留，SharedPreferences 键名不变，切页签不丢设置，增删操作后停留在原页
+- 修复（假功能审计后）：工具栏定制里的「语言」开关是假的（面板能勾能存，工具栏却永远把它过滤掉）——摘除该开关，语言切换留在键盘底行中/英键（点切/长按面板照常）；备份的固定剪贴板只导出不恢复——导入时真正恢复为固定项；九键「重输」后残留的段编辑状态未清（可能影响紧接着的打字）——重输时一并清掉
+- 说明：debug 测试构建，未经真机验证。手写模板与笔画序由公开字形中位线数据生成（makemeahanzi，源字体 Arphic 楷体），只覆盖常用字，生僻字手写可能认不出；五笔码表源自 Rime wubi86，许可与署名见 docs/DATA_SOURCES.md
 
 ### [0.1.2.2] — 2027-01-02
 
@@ -364,7 +372,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.2 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.3 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -412,7 +420,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.2 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.3 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -432,7 +440,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.2):
+Verified against the actual code (0.1.2.3):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -487,7 +495,15 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.2 is 0.1.2.3).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.3 is 0.1.2.4).
+
+### [0.1.2.3] — 2027-01-02
+
+- Added: the five keyboards in the keyboard-choice panel are now real instead of "coming soon" placeholders — Shuangpin (Xiaohe scheme, two keys per syllable, decoded into the existing pinyin lexicon; after picking a word the remaining pinyin re-encodes back to double-pinyin codes), Stroke keyboard (five stroke keys 横竖撇捺折 typed in stroke order, fuzzy rank-ordered lookup), Wubi keyboard (86 code table, 90k entries, exact codes first with prefix completion, z as wildcard), half-screen and full-screen handwriting (a writing pad with template-matching recognition over ~1500 of the most common single characters, tap a result to commit; full-screen means the largest writing area inside the IME window)
+- Fixed: the expanded candidate panel's title was ellipsized ("全部候选 · 长按置顶/…") with an oversized gap under the title row — the title is shortened, long panel titles drop one text size step, and section labels lose their font padding with tighter vertical padding; the same font-padding gap in the language panel's section labels is fixed too
+- Redesigned: the app's settings screen is now six bottom-tab pages instead of one long scrolling list — Overview (enable guide + try-typing box), Keyboard & Skin (night mode, preset skins, custom colors — the same settings as the in-keyboard toolbox custom skin), Input Settings (traditional output, sound, vibration, incognito, per-app language memory, fuzzy pinyin), Lexicon (phrases + personal words), Backup & Restore (import/export + privacy/clear actions), About (help + version). Every previous entry point is preserved, preference keys are unchanged, and add/delete actions keep you on the current page
+- Fixed (from the fake-feature audit): the toolbar-customization "Language" toggle was a dead switch (it could be ticked and saved but was always filtered out of the toolbar) — the toggle is removed and language switching stays on the bottom-row 中/EN key; pinned clipboard items were exported in backups but never restored — import now restores them as pinned; the nine-key "重输" clear left stale segment-edit state behind — it now clears it too
+- Note: debug test build, not yet verified on a real device. Handwriting templates and stroke sequences are generated from public character median-stroke data (makemeahanzi, Arphic Kai fonts) and cover common characters only; obscure characters may not be recognized by handwriting. The Wubi code table comes from Rime wubi86 — see docs/DATA_SOURCES.md for licensing
 
 ### [0.1.2.2] — 2027-01-02
 

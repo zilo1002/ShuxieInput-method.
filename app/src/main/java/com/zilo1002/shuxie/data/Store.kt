@@ -35,10 +35,11 @@ data class Settings(
         get() = customBg != 0 || customKeyBg != 0 || customKeyText != 0 || customAccent != 0
 
     companion object {
-        // 工具栏：工具箱 / 常用语 / 表情 / 键盘选择 / 语言（图标化，见 IME 服务）
-        val DEFAULT_TOOLBAR = listOf("toolbox", "phrases", "emoji", "keyboard", "lang")
+        // 工具栏：工具箱 / 常用语 / 表情 / 键盘选择（图标化，见 IME 服务）。
+        // 语言切换留在键盘底行中/英键，工具栏曾放过 lang 却被过滤掉，开关是假的，已摘除。
+        val DEFAULT_TOOLBAR = listOf("toolbox", "phrases", "emoji", "keyboard")
         val ALL_TOOLBAR = listOf(
-            "toolbox", "phrases", "emoji", "keyboard", "lang", "mode",
+            "toolbox", "phrases", "emoji", "keyboard", "mode",
             "clipboard", "symbols", "settings"
         )
     }
@@ -62,8 +63,15 @@ class Store(context: Context) : PersonalAdjuster {
         s.lastForeignLang = LangSwitch.sanitizeLastForeign(
             Lang.fromCode(prefs.getString("lastforeign", "en"))
         )
-        s.keyboardMode =
-            if (prefs.getString("kbmode", "full") == "nine") KeyboardMode.NINE else KeyboardMode.FULL
+        s.keyboardMode = when (prefs.getString("kbmode", "full")) {
+            "nine" -> KeyboardMode.NINE
+            "shuangpin" -> KeyboardMode.SHUANGPIN
+            "stroke" -> KeyboardMode.STROKE
+            "wubi" -> KeyboardMode.WUBI
+            "hw_half" -> KeyboardMode.HANDWRITING_HALF
+            "hw_full" -> KeyboardMode.HANDWRITING_FULL
+            else -> KeyboardMode.FULL
+        }
         s.skin = prefs.getInt("skin", 0).coerceAtLeast(0)
         s.customBg = prefs.getInt("custom_bg", 0)
         s.customKeyBg = prefs.getInt("custom_key_bg", 0)
@@ -112,7 +120,15 @@ class Store(context: Context) : PersonalAdjuster {
         prefs.edit()
             .putString("lang", s.lang.code)
             .putString("lastforeign", LangSwitch.sanitizeLastForeign(s.lastForeignLang).code)
-            .putString("kbmode", if (s.keyboardMode == KeyboardMode.NINE) "nine" else "full")
+            .putString("kbmode", when (s.keyboardMode) {
+                KeyboardMode.NINE -> "nine"
+                KeyboardMode.SHUANGPIN -> "shuangpin"
+                KeyboardMode.STROKE -> "stroke"
+                KeyboardMode.WUBI -> "wubi"
+                KeyboardMode.HANDWRITING_HALF -> "hw_half"
+                KeyboardMode.HANDWRITING_FULL -> "hw_full"
+                KeyboardMode.FULL -> "full"
+            })
             .putInt("skin", s.skin)
             .putInt("custom_bg", s.customBg)
             .putInt("custom_key_bg", s.customKeyBg)
@@ -495,6 +511,16 @@ class Store(context: Context) : PersonalAdjuster {
                 count++
             }
             savePersonal()
+        }
+        // 固定剪贴板：导出已写出的 clipboardPinned，导入时真正恢复为固定项
+        root.optJSONArray("clipboardPinned")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val t = arr.optString(i).trim()
+                if (t.isEmpty()) continue
+                addClipboard(t)
+                if (clipboard().any { it.text == t && !it.pinned }) togglePinClip(t)
+                count++
+            }
         }
         root.optJSONObject("customSkin")?.let { o ->
             val s = loadSettings()

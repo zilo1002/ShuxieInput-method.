@@ -57,7 +57,11 @@ import com.zilo1002.shuxie.engine.ComposingEdit
 import com.zilo1002.shuxie.engine.ComposingCommit
 import com.zilo1002.shuxie.engine.Hangul
 import com.zilo1002.shuxie.engine.Kana
+import com.zilo1002.shuxie.engine.HandwritingData
 import com.zilo1002.shuxie.engine.Lexicon
+import com.zilo1002.shuxie.engine.Shuangpin
+import com.zilo1002.shuxie.engine.StrokeDict
+import com.zilo1002.shuxie.engine.WubiDict
 import com.zilo1002.shuxie.engine.PinyinEngine
 import com.zilo1002.shuxie.engine.S2T
 import com.zilo1002.shuxie.engine.SeparatorInput
@@ -91,7 +95,8 @@ class ShuxieImeService : InputMethodService() {
     private var keyboardArea: LinearLayout? = null
 
     // 组字状态
-    private var composing = ""            // 拼音/罗马字/英文词/九键数字
+    private var composing = ""            // 拼音/罗马字/英文词/九键数字（双拼存解码后全拼，五笔/笔画存码）
+    private var shuangpinRaw = ""        // 双拼原始两键码，与 composing 同步维护
     private var hangulState = Hangul.State()
     private var candidates: List<Candidate> = emptyList()
     private var shiftOn = false
@@ -182,6 +187,10 @@ class ShuxieImeService : InputMethodService() {
                 )
                 lexicon = lex
                 engine = PinyinEngine(lex, store)
+                Shuangpin.syllables = lex.syllables
+                StrokeDict.load(this@ShuxieImeService)
+                WubiDict.load(this@ShuxieImeService)
+                HandwritingData.load(this@ShuxieImeService)
                 enWords = WordSuggester.load(assets.open("words-en.tsv"))
                 deWords = WordSuggester.load(assets.open("words-de.tsv"))
                 s2t = S2T.load(assets.open("s2t.txt").bufferedReader().readText())
@@ -760,7 +769,9 @@ class ShuxieImeService : InputMethodService() {
                         },
                         dp(Design.RADIUS_PILL).toFloat()
                     )
-                    isClickable = seg != null && segments.size > 1
+                    isClickable = seg != null && segments.size > 1 &&
+                        (settings.keyboardMode == KeyboardMode.FULL ||
+                            settings.keyboardMode == KeyboardMode.NINE)
                     contentDescription = "拼音段 $syl，点选改拼音"
                     if (seg != null && segments.size > 1) {
                         setOnClickListener {
@@ -853,7 +864,12 @@ class ShuxieImeService : InputMethodService() {
 
     private fun displayComposing(): String = when (settings.lang) {
         Lang.ZH -> {
-            if (settings.keyboardMode == KeyboardMode.NINE) {
+            if (settings.keyboardMode == KeyboardMode.WUBI ||
+                settings.keyboardMode == KeyboardMode.STROKE
+            ) {
+                // 五笔显示编码、笔画显示笔画数字串（composing 本身即码）
+                composing
+            } else if (settings.keyboardMode == KeyboardMode.NINE) {
                 // 九键显示拼音切分（23744 -> ce'shi），跟随首选候选读音
                 // 实时更新，只截到已打位数，不显示原始数字串；
                 // 已锁定音节与未锁定段在拼音行视觉区分（见 rebuildCandidates）。
@@ -903,7 +919,19 @@ class ShuxieImeService : InputMethodService() {
                     composing, lockedSyllables = lockedSyllables,
                     separators = nineSeparators
                 )
-                else eng.candidates(composing, settings.fuzzy)
+                else if (settings.keyboardMode == KeyboardMode.WUBI) {
+                    WubiDict.query(composing).map {
+                        Candidate(it, composing.length, 0.0)
+                    }
+                } else if (settings.keyboardMode == KeyboardMode.STROKE) {
+                    StrokeDict.query(composing).map {
+                        Candidate(it, composing.length, 0.0)
+                    }
+                } else if (settings.keyboardMode == KeyboardMode.HANDWRITING_HALF ||
+                    settings.keyboardMode == KeyboardMode.HANDWRITING_FULL
+                ) {
+                    emptyList()
+                } else eng.candidates(composing, settings.fuzzy)
             }
             Lang.EN -> enWords?.suggest(composing)?.map {
                 Candidate(applyShift(it), composing.length, 0.0)
@@ -957,6 +985,7 @@ class ShuxieImeService : InputMethodService() {
         if (commit) commitComposingRaw()
         editSegment = null
         composing = ""
+        shuangpinRaw = ""
         lockedSyllables = emptyList()
         nineSeparators = emptySet()
         hangulState = Hangul.State()
@@ -968,12 +997,18 @@ class ShuxieImeService : InputMethodService() {
         val text = when (settings.lang) {
             Lang.JA -> if (composing.isEmpty()) "" else Kana.finalize(composing)
             Lang.KO -> hangulState.display()
-            Lang.ZH -> ComposingCommit.chinese(
-                composing, candidates, settings.keyboardMode == KeyboardMode.NINE
-            ).replace("'", "")
+            Lang.ZH -> when (settings.keyboardMode) {
+                // 五笔/笔画的 composing 是编码：有候选上首选词，没候选不把编码打出去
+                KeyboardMode.WUBI, KeyboardMode.STROKE ->
+                    candidates.firstOrNull()?.word ?: ""
+                else -> ComposingCommit.chinese(
+                    composing, candidates, settings.keyboardMode == KeyboardMode.NINE
+                ).replace("'", "")
+            }
             else -> composing
         }
         composing = ""
+        shuangpinRaw = ""
         editSegment = null
         lockedSyllables = emptyList()
         nineSeparators = emptySet()
@@ -999,12 +1034,37 @@ class ShuxieImeService : InputMethodService() {
 
     private fun pickCandidate(cand: Candidate) {
         feedback()
+        if (settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.SHUANGPIN) {
+            // 双拼选词：消耗按解码后全拼算，剩余全拼反编码回双拼码继续组字
+            val consumedSp = cand.consumed.coerceIn(0, composing.length)
+            val remainingSp = composing.substring(consumedSp).removePrefix("'")
+            commitText(cand.word)
+            if (!settings.incognito && !sensitiveField) {
+                store.learn(
+                    cand.word,
+                    cand.pinyin.ifEmpty { composing.substring(0, consumedSp) }
+                )
+            }
+            composing = remainingSp
+            shuangpinRaw = if (remainingSp.isEmpty()) "" else Shuangpin.encode(remainingSp)
+            lockedSyllables = emptyList()
+            editSegment = null
+            val wasSpPanel = panel == Panel.CANDIDATES
+            panel = Panel.NONE
+            updateComposing()
+            if (wasSpPanel) rebuildKeyboard()
+            return
+        }
         val shiftWasOn = shiftOn
         val consumed = cand.consumed.coerceIn(0, composing.length)
         val remaining = composing.substring(consumed)
         val pinyinForLearn = cand.pinyin.ifEmpty { composing.substring(0, consumed) }
         commitText(cand.word)
-        if (!settings.incognito && !sensitiveField && settings.lang == Lang.ZH) {
+        // 五笔/笔画候选 consumed 按编码长度算、pinyin 位是编码本身，不能当拼音学
+        if (!settings.incognito && !sensitiveField && settings.lang == Lang.ZH &&
+            settings.keyboardMode != KeyboardMode.WUBI &&
+            settings.keyboardMode != KeyboardMode.STROKE
+        ) {
             store.learn(cand.word, pinyinForLearn)
         }
         composing = remaining.removePrefix("'")
@@ -1066,6 +1126,13 @@ class ShuxieImeService : InputMethodService() {
     private fun onDelete() {
         feedback()
         when {
+            // 双拼退格退原始码再重解码，不直接截全拼（会与码错位）
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.SHUANGPIN &&
+                shuangpinRaw.isNotEmpty() -> {
+                shuangpinRaw = shuangpinRaw.dropLast(1)
+                composing = Shuangpin.convert(shuangpinRaw)
+                updateComposing()
+            }
             settings.lang == Lang.KO && !hangulState.isEmpty -> {
                 hangulState = Hangul.backspace(hangulState) ?: Hangul.State()
                 updateComposing()
@@ -1087,6 +1154,18 @@ class ShuxieImeService : InputMethodService() {
                 updateComposing()
             }
             else -> ic()?.deleteSurroundingText(1, 0)
+        }
+    }
+
+    private fun onShuangpinChar(ch: Char) {
+        val c = ch.lowercaseChar()
+        if (c in 'a'..'z') {
+            shuangpinRaw += c
+            composing = Shuangpin.convert(shuangpinRaw)
+            updateComposing()
+        } else {
+            commitComposingRaw()
+            commitText(ch.toString())
         }
     }
 
@@ -1130,6 +1209,22 @@ class ShuxieImeService : InputMethodService() {
                     }
                     updateComposing()
                 } else commitText(ch.toString())
+            }
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.WUBI -> {
+                if (ch in 'a'..'z') {
+                    composing = (composing + ch).take(12)
+                    updateComposing()
+                } else {
+                    commitComposingRaw()
+                    commitText(ch.toString())
+                }
+            }
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.SHUANGPIN -> {
+                onShuangpinChar(ch)
+            }
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.STROKE -> {
+                commitComposingRaw()
+                commitText(ch.toString())
             }
             settings.lang == Lang.ZH -> {
                 if (ch in 'a'..'z') {
@@ -1452,10 +1547,10 @@ class ShuxieImeService : InputMethodService() {
         .show()
     }
 
-    private fun addRow(parent: LinearLayout, keys: List<Key>) {
+    private fun addRow(parent: LinearLayout, keys: List<Key>, rows: Int = 1) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
         keys.forEach { key ->
-            val view = keyView(key)
+            val view = keyView(key, rows)
             if (key.desc == "上档/分词") fullShiftKey = view
             row.addView(view)
         }
@@ -1463,7 +1558,9 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun shiftKeyLabel(): String =
-    if (settings.lang == Lang.ZH && composing.isNotEmpty()) "分词"
+    if (settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.FULL &&
+        composing.isNotEmpty()
+    ) "分词"
     else if (capsLock) "⇪" else "⇧"
 
     private fun updateFullShiftKey(view: View) {
@@ -1503,6 +1600,12 @@ class ShuxieImeService : InputMethodService() {
             symbolsPage -> buildSymbolKeys(area)
             settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE ->
             buildNineKeys(area)
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.STROKE ->
+            buildStrokeKeys(area)
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.HANDWRITING_HALF ->
+            buildHandwritingKeys(area, full = false)
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.HANDWRITING_FULL ->
+            buildHandwritingKeys(area, full = true)
             else -> buildFullKeys(area)
         }
     }
@@ -1522,6 +1625,10 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun longPressFor(ch: Char): List<String> = when {
+        // 双拼/五笔下长按出数字会打断组字，不给字母长按项（各走各的码）
+        settings.lang == Lang.ZH &&
+            (settings.keyboardMode == KeyboardMode.WUBI ||
+                settings.keyboardMode == KeyboardMode.SHUANGPIN) -> emptyList()
         settings.lang == Lang.DE && ch == 'a' -> listOf("ä", "à", "á", "â")
         settings.lang == Lang.DE && ch == 'o' -> listOf("ö", "ò", "ó", "ô")
         settings.lang == Lang.DE && ch == 'u' -> listOf("ü", "ù", "ú", "û")
@@ -1549,8 +1656,10 @@ class ShuxieImeService : InputMethodService() {
                     shiftKeyLabel(), weight = 1.5f, func = true, desc = "上档/分词"
                 ) {
                     feedback()
-                    if (settings.lang == Lang.ZH && composing.isNotEmpty()) {
-                        // 中文组字时左下键变分词：插入隔断影响切分（xi'an -> 西安）
+                    if (settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.FULL &&
+                        composing.isNotEmpty()
+                    ) {
+                        // 中文全拼组字时左下键变分词：插入隔断影响切分（xi'an -> 西安）
                         composing = SeparatorInput.insertFull(composing)
                         updateComposing()
                     } else {
@@ -1604,6 +1713,128 @@ class ShuxieImeService : InputMethodService() {
         keys += Key(punct[1].first, weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[4], func = true) { onPunctuation(punct[1].second)}
         keys += Key("↵", weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[5], func = true) { onEnter()}
         addRow(area, keys)
+    }
+
+    private fun onStrokeDigit(d: Char) {
+        feedback()
+        composing = (composing + d).take(12)
+        updateComposing()
+    }
+
+    /** 笔画键盘：横竖撇捺折五键按笔顺输入，候选按笔画序模糊排序出字。 */
+    private fun buildStrokeKeys(area: LinearLayout) {
+        addRow(area, listOf(
+            Key("一", weight = 2f, sub = "1 横", desc = "横", bubble = "横") { onStrokeDigit('1') },
+            Key("丨", weight = 2f, sub = "2 竖", desc = "竖", bubble = "竖") { onStrokeDigit('2') },
+            Key("丿", weight = 2f, sub = "3 撇", desc = "撇", bubble = "撇") { onStrokeDigit('3') },
+            Key("丶", weight = 2f, sub = "4 捺", desc = "捺", bubble = "捺") { onStrokeDigit('4') },
+            Key("折", weight = 2f, sub = "5 折", desc = "折", bubble = "折") { onStrokeDigit('5') }
+        ), rows = 2)
+        addRow(area, listOf(
+            Key("符", weight = 1.5f, func = true) {
+                feedback(); symbolsPage = true; rebuildKeyboard()
+            },
+            Key("清空", weight = 2f, func = true) {
+                feedback()
+                composing = ""
+                candidates = emptyList()
+                updateComposing()
+            },
+            Key("⌫", weight = 2f, func = true) { onDelete() },
+            Key("空格", weight = 3.5f) { onSpace() },
+            Key("↵", weight = 1.5f, func = true) { onEnter() }
+        ))
+    }
+
+    /**
+     * 手写键盘：书写板 + 识别候选条，点候选字上屏并清空重写。
+     * 半屏 = 3 行键高书写区；全屏 = 输入法窗口内最大书写区（约四成屏高，
+     * 输入法本身不能盖住宿主 App 全屏）。识别走内置模板库，覆盖常用字。
+     */
+    private fun buildHandwritingKeys(area: LinearLayout, full: Boolean) {
+        val sk = skin()
+        area.addView(TextView(this).apply {
+                text = if (full) "全屏手写 · 在下面大区域里写，点识别的字上屏"
+                else "半屏手写 · 在下面写，点识别的字上屏"
+                textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 30f)
+                applyFont()
+                setTextColor(Design.textSecondary(sk))
+                includeFontPadding = false
+                setPadding(dp(14f), dp(6f), dp(14f), dp(2f))
+            }, matchWrap())
+        val pad = HandwritingPad(this).apply {
+            strokeColor = sk.accent
+            hintColor = Design.textTertiary(sk)
+            background = pressedBackground(
+                sk.keyBg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
+            )
+        }
+        val stripRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val stripScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(stripRow)
+        }
+        fun showRecognized(chars: List<String>) {
+            stripRow.removeAllViews()
+            if (chars.isEmpty()) {
+                stripRow.addView(TextView(this).apply {
+                        text = if (HandwritingData.loaded) "没认出，换个写法再写" else "字库加载中…"
+                        textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 52f)
+                        applyFont()
+                        setTextColor(Design.textTertiary(skin()))
+                        gravity = Gravity.CENTER_VERTICAL
+                        includeFontPadding = false
+                        setPadding(dp(14f), 0, dp(14f), 0)
+                    })
+                return
+            }
+            chars.forEach { ch ->
+                stripRow.addView(TextView(this).apply {
+                        text = ch
+                        textSize = fitTextSp(20f * settings.fontScale, 52f)
+                        applyFont(medium = true)
+                        setTextColor(skin().candidateText)
+                        gravity = Gravity.CENTER
+                        includeFontPadding = false
+                        background = pressedBackground(
+                            skin().keyBg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
+                        )
+                        isClickable = true
+                        contentDescription = "上屏 $ch"
+                        setOnClickListener {
+                            feedback()
+                            commitText(ch)
+                            pad.clearStrokes()
+                            stripRow.removeAllViews()
+                        }
+                    }, LinearLayout.LayoutParams(dp(56f), dp(52f)).apply {
+                        setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
+                    })
+            }
+        }
+        pad.onStrokeEnd = { showRecognized(HandwritingData.recognize(pad.getStrokes())) }
+        val padHeight = if (full) {
+            val screenH = resources.displayMetrics.heightPixels
+            (screenH * 0.42f).toInt().coerceIn(dp(240f), dp(360f))
+        } else {
+            keyHeight(3)
+        }
+        area.addView(pad, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, padHeight
+        ).apply { setMargins(dp(6f), dp(2f), dp(6f), dp(2f)) })
+        area.addView(stripScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(58f)
+        ))
+        addRow(area, listOf(
+            Key("清空", weight = 2f, func = true) {
+                feedback()
+                pad.clearStrokes()
+                stripRow.removeAllViews()
+            },
+            Key("⌫", weight = 2f, func = true) { onDelete() },
+            Key("空格", weight = 4f) { onSpace() },
+            Key("↵", weight = 2f, func = true) { onEnter() }
+        ))
     }
 
     private fun buildNineKeys(area: LinearLayout) {
@@ -1706,6 +1937,9 @@ class ShuxieImeService : InputMethodService() {
         columnKey(col4, Key("重输", func = true, desc = "重输，清空当前拼音") {
                 feedback()
                 composing = ""
+                shuangpinRaw = ""
+                editSegment = null
+                editFresh = false
                 lockedSyllables = emptyList()
                 nineSeparators = emptySet()
                 candidates = emptyList()
@@ -2048,7 +2282,8 @@ class ShuxieImeService : InputMethodService() {
         }
         val tv = TextView(this).apply {
             text = title
-            textSize = Design.TEXT_PANEL_TITLE * settings.fontScale
+            textSize = (if (title.length > 11) Design.TEXT_TAB
+            else Design.TEXT_PANEL_TITLE) * settings.fontScale
             applyFont(medium = true)
             setTextColor(skin().candidateText)
             maxLines = 1
@@ -2475,8 +2710,8 @@ class ShuxieImeService : InputMethodService() {
 
     /**
     * 键盘选择面板（工具栏 ⌨ 入口）：网格图标+文字，当前项高亮。
-    * 未实现的键盘（手写/笔画/五笔/双拼）如实标「即将推出」，
-    * 点按只提示、不假装可用——不把没做好的东西摆成能用的样子。
+    * 九种键盘全部接真实现：手写为模板匹配识别（覆盖常用字）、笔画为笔顺
+    * 模糊查表、五笔为 86 码表、双拼走小鹤方案解码进全拼词库。
     */
     private fun buildKeyboardsPanel(area: LinearLayout) {
         panelTitle(area, "键盘选择")
@@ -2574,6 +2809,7 @@ class ShuxieImeService : InputMethodService() {
                     textSize = Design.TEXT_TAB * settings.fontScale
                     applyFont()
                     setTextColor(Design.textSecondary(skin()))
+                    includeFontPadding = false
                     setPadding(dp(14f), dp(4f), dp(14f), dp(2f))
                 }, matchWrap())
         }
@@ -2614,7 +2850,13 @@ class ShuxieImeService : InputMethodService() {
         sectionLabel("中文键盘类型")
         buttonRow(LangSwitch.panelModes.map { mode ->
                 bigButton(
-                if (mode == KeyboardMode.NINE) "九键" else "全键",
+                when (mode) {
+                    KeyboardMode.NINE -> "九键"
+                    KeyboardMode.SHUANGPIN -> "双拼"
+                    KeyboardMode.STROKE -> "笔画"
+                    KeyboardMode.WUBI -> "五笔"
+                    else -> "全键"
+                },
                 settings.keyboardMode == mode
             ) { setKeyboardMode(mode) }
             })
@@ -3240,7 +3482,7 @@ class ShuxieImeService : InputMethodService() {
     * 高度与键盘区对齐，收起入口在标题行与候选栏展开图标两处。
     */
     private fun buildCandidatesPanel(area: LinearLayout) {
-        panelTitle(area, "全部候选 · 长按置顶/降权/删词")
+        panelTitle(area, "全部候选（长按菜单）")
         val scroll = ScrollView(this).apply { isFillViewport = true }
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         // 分区：词组在前、单字成段在后（Lee 实机：展开全是词组没单字）
@@ -3253,7 +3495,8 @@ class ShuxieImeService : InputMethodService() {
                     textSize = Design.TEXT_PANEL_SMALL * settings.fontScale
                     applyFont(medium = true)
                     setTextColor(Design.textSecondary(skin()))
-                    setPadding(dp(14f), dp(4f), dp(14f), dp(2f))
+                    includeFontPadding = false
+                    setPadding(dp(14f), dp(3f), dp(14f), dp(2f))
                 }, matchWrap())
         }
         // 按显示宽度打包：每行容量 10 单位，候选占 max(2, 字数+1) 单位

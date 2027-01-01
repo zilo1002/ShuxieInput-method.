@@ -33,7 +33,8 @@ Apache-2.0 开源仓库属于侵权，因此不接入。
   许可可用，但无拼音字段、需自行注音易引入多音字错误，本版未接入，
   后续可作领域词补充评估。
 - **Rime 词库（如 luna_pinyin）**：多为 LGPL/GPL 系许可，与本仓库
-  Apache-2.0 + 数据隔离策略不合，未接入。
+  Apache-2.0 + 数据隔离策略不合，未接入。（例外：五笔 86 码表见下节，
+  单独隔离为数据文件并署名。）
 - **通用规范汉字表 / 现代汉语常用词表**：官方字表/词表本身的转录
   仓库多未附明确许可证，未直接接入；常用字覆盖已由现有词库满足
   （GB2312 6763 字全覆盖，见 `tools/audit_pinyin.py`）。
@@ -46,3 +47,15 @@ Apache-2.0 开源仓库属于侵权，因此不接入。
 - `tools/audit_pinyin.py`：覆盖率审计（音节、GB2312 汉字、常用词抽样）。
 - 英文/德文词表与 cedict.tsv 为 CC BY-SA 4.0 数据，与 Apache-2.0 代码
   分开存放；再分发这些数据文件时请保留署名并遵循相同方式共享。
+
+## 0.1.2.3 新增输入方式数据
+
+- **五笔码表 `wubi.tsv`**：源自 Rime 官方 `wubi86.dict.yaml`
+  （https://github.com/rime/rime-wubi，LGPL-3.0），取权重前 9 万条转为
+  「编码\t词」两列单独存放；再分发该数据文件时请遵循 LGPL 并保留署名。
+- **笔画序 `strokes.tsv` 与手写模板 `handwriting.tsv`**：由 makemeahanzi
+  （https://github.com/skishore/makemeahanzi）图形数据的中位线生成；图形数据
+  源自 Arphic PL KaitiM GB / PL UKai 字体（https://ftp.gnu.org/non-gnu/chinese-fonts-truetype/），
+  遵循 Arphic Public License。笔画序为按中位线几何自动分类的五类笔画
+  （横竖撇捺折），个别笔画可能判错，由查询模糊排序兜底；手写模板只含
+  词库频率最高的约 1500 个单字。

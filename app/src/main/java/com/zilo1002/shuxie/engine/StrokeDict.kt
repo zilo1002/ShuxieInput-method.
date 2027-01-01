@@ -1,0 +1,60 @@
+package com.zilo1002.shuxie.engine
+
+import android.content.Context
+import kotlin.math.abs
+import kotlin.math.min
+
+/**
+ * 笔画词库：assets/strokes.tsv（字 \t 五类笔画序数字串，1 横 2 竖 3 撇 4 捺 5 折），
+ * 按词库频率序排列。笔画序由字形中位线几何分类生成，个别笔画可能判错，
+ * 查询用「错位数优先、长度差次之、频率打底」的模糊排序兜住。
+ */
+object StrokeDict {
+    data class Entry(val ch: String, val seq: String)
+
+    @Volatile
+    private var entries: List<Entry> = emptyList()
+
+    @Volatile
+    var loaded: Boolean = false
+        private set
+
+    fun load(context: Context) {
+        if (loaded) return
+        synchronized(this) {
+            if (loaded) return
+            try {
+                entries = context.assets.open("strokes.tsv").bufferedReader().useLines { lines ->
+                    lines.filter { it.contains('\t') }.map {
+                        val p = it.split('\t')
+                        Entry(p[0], p[1].trim())
+                    }.toList()
+                }
+            } catch (_: Exception) {
+                entries = emptyList()
+            }
+            loaded = true
+        }
+    }
+
+    fun bindForTest(list: List<Entry>) {
+        entries = list
+        loaded = true
+    }
+
+    fun query(buffer: String): List<String> {
+        if (buffer.isEmpty() || entries.isEmpty()) return emptyList()
+        data class Scored(val ch: String, val mism: Int, val lenDiff: Int, val idx: Int)
+        val out = ArrayList<Scored>()
+        entries.forEachIndexed { idx, e ->
+            val m = min(buffer.length, e.seq.length)
+            var mism = 0
+            for (i in 0 until m) if (buffer[i] != e.seq[i]) mism++
+            val lenDiff = abs(e.seq.length - buffer.length)
+            if (mism * 10 + lenDiff <= 14) out.add(Scored(e.ch, mism, lenDiff, idx))
+        }
+        return out.sortedWith(
+            compareBy<Scored>({ it.mism }, { it.lenDiff }, { it.idx })
+        ).take(80).map { it.ch }
+    }
+}

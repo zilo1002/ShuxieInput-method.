@@ -166,12 +166,13 @@ class NormalImeTest {
             KeyboardSelect.resolve(KeyboardChoice.MULTILINGUAL, KeyboardMode.NINE)
                 ?.openLanguagePanel == true
         )
+        // 五种新键盘（手写/笔画/五笔/双拼）已全部接真实现，可解析、不再「即将推出」
         for (choice in listOf(
             KeyboardChoice.HANDWRITING_HALF, KeyboardChoice.HANDWRITING_FULL,
             KeyboardChoice.STROKE, KeyboardChoice.WUBI, KeyboardChoice.SHUANGPIN
         )) {
-            assertFalse(choice.implemented)
-            assertNull(KeyboardSelect.resolve(choice, KeyboardMode.NINE))
+            assertTrue(choice.implemented)
+            assertTrue(KeyboardSelect.resolve(choice, KeyboardMode.NINE) != null)
         }
         // 当前项高亮判定
         assertEquals(

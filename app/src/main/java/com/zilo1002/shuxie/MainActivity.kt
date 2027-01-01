@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import android.text.InputType
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -34,6 +35,10 @@ class MainActivity : Activity() {
 
     private lateinit var store: Store
     private var root: LinearLayout? = null
+    private var currentTab = 0
+    private var tabPages: List<LinearLayout> = emptyList()
+    private var tabButtons: List<TextView> = emptyList()
+    private var tabScroll: ScrollView? = null
 
     // 与键盘同一套配色：跟随当前皮肤/夜间/自定义皮肤（存盘值），不再写死宣纸色；
     // 界面在打开时取色，页内改夜间后重开本页生效
@@ -159,13 +164,33 @@ class MainActivity : Activity() {
 
     private fun buildUi() {
         val settings = store.loadSettings()
-        val scroll = ScrollView(this)
-        val col = LinearLayout(this).apply {
+        // 分页结构：6 页各一容器，只显示当前页（全部内容仍一次建好，
+        // 各页入口与原单页一致；buildUi 重建后停在 currentTab，不跳回首页）
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20f), dp(16f), dp(20f), dp(32f))
             setBackgroundColor(paper)
         }
-        root = col
+        val scroll = ScrollView(this).apply { setBackgroundColor(paper) }
+        tabScroll = scroll
+        val pagesCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(paper)
+        }
+        fun newPage(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(10f), dp(20f), dp(28f))
+            visibility = View.GONE
+        }
+        val pageOverview = newPage()
+        val pageSkin = newPage()
+        val pageInput = newPage()
+        val pageLexicon = newPage()
+        val pageBackup = newPage()
+        val pageAbout = newPage()
+        tabPages = listOf(pageOverview, pageSkin, pageInput, pageLexicon, pageBackup, pageAbout)
+        tabPages.forEach { pagesCol.addView(it) }
+        root = pagesCol
+        var col = pageOverview
 
         col.addView(title("舒写", 30f))
         col.addView(body("为自己打字更顺手而做的输入法。选词要准，切换要顺，核心输入离线、本地。"))
@@ -200,10 +225,116 @@ class MainActivity : Activity() {
             contentDescription = "试打输入框"
         })
 
-        col.addView(title("常用设置"))
+        // —— 皮肤页本地控件（预设色卡 + 自定义四色色板，与键盘内自定义皮肤同一份设置）
+        fun addChip(parent: LinearLayout, label: String, selected: Boolean, action: () -> Unit) {
+            parent.addView(TextView(this).apply {
+                text = label
+                textSize = 14f
+                applyFont(medium = selected)
+                gravity = android.view.Gravity.CENTER
+                includeFontPadding = false
+                setTextColor(if (selected) paper else ink)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(10f).toFloat()
+                    setColor(if (selected) accent else card)
+                    setStroke(dp(1f), hairline)
+                }
+                isClickable = true
+                contentDescription = "皮肤 $label"
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, dp(44f), 1f).apply {
+                setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
+            })
+        }
+        fun swatchRow(current: Int, colors: List<Int>, onPick: (Int) -> Unit) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            colors.forEach { color ->
+                val selected = color == current
+                row.addView(TextView(this).apply {
+                    text = if (selected) "✓" else ""
+                    textSize = 14f
+                    applyFont(medium = true)
+                    gravity = android.view.Gravity.CENTER
+                    includeFontPadding = false
+                    setTextColor(
+                        if (Design.luminance(color) > 0.5f) 0xFF2B2620.toInt()
+                        else 0xFFFFFFFF.toInt()
+                    )
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10f).toFloat()
+                        setColor(color)
+                        setStroke(dp(if (selected) 2f else 1f), if (selected) accent else hairline)
+                    }
+                    isClickable = true
+                    contentDescription = "颜色 #%06X".format(color and 0xFFFFFF)
+                    setOnClickListener { onPick(color) }
+                }, LinearLayout.LayoutParams(0, dp(40f), 1f).apply {
+                    setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
+                })
+            }
+            col.addView(row)
+        }
+
+        // —— 键盘与皮肤页（夜间开关原在常用设置里，移到这里与皮肤同页）
+        col = pageSkin
+        col.addView(title("键盘与皮肤"))
+        col.addView(body(
+            "夜间模式、预设皮肤、自定义配色都在本页，改完立即存盘生效。" +
+                "开启夜间时键盘强制走墨黑皮肤；关掉后恢复预设或自定义配色。"
+        ))
         col.addView(switchRow("夜间模式", settings.nightMode) {
             settings.nightMode = it; store.saveSettings(settings)
         })
+        col.addView(title("预设皮肤"))
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        col.addView(presetRow)
+        Skins.ALL.forEachIndexed { i, sk ->
+            addChip(presetRow, sk.name, settings.skin == i && !settings.nightMode) {
+                settings.skin = i
+                settings.nightMode = false
+                store.saveSettings(settings)
+                buildUi()
+            }
+        }
+        col.addView(body(
+            "切换预设皮肤不会清空下面的自定义配色；标题栏选自定义后，键盘工具箱的" +
+                "「皮肤」项会显示「自定义」。自定义只覆盖你点的那几项，没点的走预设。"
+        ))
+        col.addView(title("自定义皮肤"))
+        col.addView(body("点色块即存盘生效。键盘背景改了，候选与工具栏文字会按背景明暗自动派生。"))
+        val pickBg: (Int) -> Unit = { c ->
+            settings.customBg = c; settings.nightMode = false
+            store.saveSettings(settings); buildUi()
+        }
+        val pickKeyBg: (Int) -> Unit = { c ->
+            settings.customKeyBg = c; settings.nightMode = false
+            store.saveSettings(settings); buildUi()
+        }
+        val pickKeyText: (Int) -> Unit = { c ->
+            settings.customKeyText = c; settings.nightMode = false
+            store.saveSettings(settings); buildUi()
+        }
+        val pickAccent: (Int) -> Unit = { c ->
+            settings.customAccent = c; settings.nightMode = false
+            store.saveSettings(settings); buildUi()
+        }
+        col.addView(body("键盘背景"))
+        swatchRow(settings.customBg, Skins.CUSTOM_BG_COLORS, pickBg)
+        col.addView(body("按键底色"))
+        swatchRow(settings.customKeyBg, Skins.CUSTOM_KEY_BG_COLORS, pickKeyBg)
+        col.addView(body("按键文字"))
+        swatchRow(settings.customKeyText, Skins.CUSTOM_KEY_TEXT_COLORS, pickKeyText)
+        col.addView(body("强调色（首选候选/选中态）"))
+        swatchRow(settings.customAccent, Skins.CUSTOM_ACCENT_COLORS, pickAccent)
+        col.addView(button("恢复默认配色") {
+            settings.customBg = 0; settings.customKeyBg = 0
+            settings.customKeyText = 0; settings.customAccent = 0
+            store.saveSettings(settings); buildUi()
+        })
+
+        // —— 输入设置页
+        col = pageInput
+        col.addView(title("输入设置"))
         col.addView(switchRow("繁体输入", settings.traditional) {
             settings.traditional = it; store.saveSettings(settings)
         })
@@ -251,6 +382,7 @@ class MainActivity : Activity() {
             settings.fuzzy = settings.fuzzy.copy(fH = it); store.saveSettings(settings)
         })
 
+        col = pageLexicon
         col.addView(title("常用语"))
         store.phrases().forEach { phrase ->
             val row = LinearLayout(this).apply {
@@ -340,6 +472,7 @@ class MainActivity : Activity() {
             }
         })
 
+        col = pageBackup
         col.addView(title("导入 / 导出"))
         col.addView(body(
             "可导入搜狗导出的文本词库/短语（每行一个词，或「拼音,词」「缩写=短语」），" +
@@ -379,6 +512,7 @@ class MainActivity : Activity() {
             store.clearAll(); toast("全部本地数据已清除"); buildUi()
         })
 
+        col = pageAbout
         col.addView(title("帮助与反馈"))
         col.addView(body(
             "键盘最左边是工具箱：键盘调节、抬高、单手、夜间、繁体、皮肤、" +
@@ -388,9 +522,61 @@ class MainActivity : Activity() {
                 "长按候选词可置顶、降权、删词；长按中/英键可选语言。\n" +
                 "问题与建议：github.com/zilo1002/ShuxieInput-method. 的 Issues。"
         ))
+        col.addView(body("当前版本：${versionName()}"))
+        col.addView(body(
+            "五种键盘（双拼/笔画/五笔/半屏手写/全屏手写）在键盘选择面板里切换：" +
+                "双拼为小鹤方案；笔画按笔顺查字；五笔为86码表；手写为模板识别常用字。"
+        ))
 
-        scroll.addView(col)
-        setContentView(scroll)
+        scroll.addView(pagesCol)
+        outer.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+        outer.addView(View(this).apply { setBackgroundColor(hairline) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)))
+        val tabs = listOf("概览", "键盘与皮肤", "输入设置", "词库", "备份恢复", "关于")
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(card)
+            setPadding(dp(2f), dp(4f), dp(2f), dp(8f))
+        }
+        tabButtons = tabs.mapIndexed { idx, label ->
+            TextView(this).apply {
+                text = label
+                textSize = 13f
+                applyFont(medium = idx == currentTab)
+                gravity = android.view.Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                isClickable = true
+                contentDescription = "切换到$label"
+                setOnClickListener { currentTab = idx; showTab() }
+                layoutParams = LinearLayout.LayoutParams(0, dp(48f), 1f)
+            }.also { tabBar.addView(it) }
+        }
+        outer.addView(tabBar)
+        showTab()
+        setContentView(outer)
+    }
+
+    private fun showTab() {
+        tabPages.forEachIndexed { i, page ->
+            page.visibility = if (i == currentTab) View.VISIBLE else View.GONE
+        }
+        tabButtons.forEachIndexed { i, btn ->
+            val selected = i == currentTab
+            btn.setTextColor(if (selected) accent else muted)
+            btn.typeface = BundledFont.get(this, selected)
+        }
+        tabScroll?.scrollTo(0, 0)
+    }
+
+    private fun versionName(): String = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "未知"
+    } catch (_: Exception) {
+        "未知"
     }
 
     private fun toast(msg: String) =

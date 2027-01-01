@@ -58,7 +58,10 @@ class SwitchTest {
             LangSwitch.panelLanguages
         )
         assertEquals(
-            listOf(KeyboardMode.NINE, KeyboardMode.FULL),
+            listOf(
+                KeyboardMode.NINE, KeyboardMode.FULL, KeyboardMode.SHUANGPIN,
+                KeyboardMode.STROKE, KeyboardMode.WUBI
+            ),
             LangSwitch.panelModes
         )
     }
