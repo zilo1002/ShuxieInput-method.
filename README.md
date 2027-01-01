@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.8 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.9 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.8 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.9 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.1.8）：
+按实际代码核实（0.1.1.9）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -188,6 +188,20 @@ ShuxieInput-method./
 ## 📜 版本历史
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+
+### [0.1.1.9] — 2027-01-02
+
+- 重做：符号键盘改四乘四网格（4 列 x 4 行，每页 16 个大键，六分类类内分页 16/16/8，上一页/下一页），底行返回/空格/删除/回车四等分
+- 修复：长串组字候选与拼音无关（cheng'qi'fen'd 候选全是比/别/此/被）——根因是九键短前缀单字（24->比/此）分数压过整句候选。分段单字只按可能的第一个音节长度出，分数随剩余位数衰减；全键分段候选同理。审计门禁加候选相关性检查
+- 修复：拼音行分隔符像逗号——弯引号 ’ 在内置字体里贴下渲染，改直引号 '（cheng'si'fen'd）
+- 说明：debug 测试构建，未经真机验证
+
+### [0.1.1.9] — 2027-01-02
+
+- Redone: symbol keyboard is now a 4x4 grid (4 columns x 4 rows, 16 large keys per page, six categories paged 16/16/8 with prev/next), bottom row back/space/delete/enter in equal quarters
+- Fixed: long composing strings showed candidates unrelated to the pinyin (cheng'qi'fen'd offered bi/bie/ci/bei characters) — short-prefix 9-key singles outscored sentence candidates. Segment singles now follow plausible first-syllable lengths and decay with remaining digits; full-key segment candidates likewise. Audit gate gained a candidate-relevance check
+- Fixed: pinyin-row separator looked like a comma — the curly quote rendered low in the bundled font; now a straight apostrophe (cheng'si'fen'd)
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.8] — 2027-01-02
 
@@ -316,7 +330,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.8 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.9 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -364,7 +378,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.8 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.9 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -384,7 +398,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.1.8):
+Verified against the actual code (0.1.1.9):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.

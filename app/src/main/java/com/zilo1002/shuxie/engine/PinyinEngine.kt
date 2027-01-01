@@ -198,7 +198,7 @@ class PinyinEngine(
      */
     /**
      * 单字保底：词组之后必须有单字可选（Lee 实机：bi ci 展开全是词组）。
-     * 前 12 个候选里至少 3 个单字，不够就把最高分单字提到第 6/9/12 位，
+     * 前 12 个候选里至少 3 个单字，不够就把最高分单字提到第 6/9/12 位（插入位置已计入先插入的单字），
      * 其余顺序不变；选单字后剩余拼音继续组字（consumed 为首段长度）。
      */
     fun ensureSingles(ranked: List<Candidate>): List<Candidate> {
@@ -215,7 +215,7 @@ class PinyinEngine(
         var pi = 0
         rest.forEachIndexed { idx, cand ->
             out += cand
-            if ((idx == 4 || idx == 7 || idx == 10) && pi < promote.size) {
+            if ((idx == 4 || idx == 6 || idx == 8) && pi < promote.size) {
                 out += promote[pi++]
             }
         }
@@ -351,10 +351,11 @@ class PinyinEngine(
             }
         }
 
+        // 先保单字再截断：分段单字衰减后可能掉出 limit，截断后再保就保不回来
         val ranked = ensureSingles(
             demoteCompletions(pool.values, input.length)
-                .sortedByDescending { it.score }.take(limit)
-        )
+                .sortedByDescending { it.score }
+        ).take(limit)
         // 单音节输入：该音节全部单字都要可达（展开候选里找得到），
         // 常用字已在前列，生僻字按词频排在后面补齐，不被 60 条上限截掉。
         if (input in lexicon.syllables) {
@@ -432,12 +433,14 @@ class PinyinEngine(
         if (n < 3) return emptyList()
         val out = ArrayList<Candidate>()
         for (len in 2 until n) {
+            // 长串里 2-3 字母的短前缀词（阿哥/避恶类）与整串无关，不占位
+            if (len < 4 && n > 6) continue
             val sub = input.substring(0, len)
             for (e in lexicon.exact(sub).filter { it.word.length > 1 }.take(4)) {
                 out += Candidate(
                     e.word, len,
                     Lexicon.score(e.freq) * 0.75 + len.toDouble() / n * 2.0 -
-                        (n - len) * 0.2, e.pinyin
+                        (n - len) * 0.2 + maxOf(0, n - len - 3) * 0.5, e.pinyin
                 )
             }
         }
@@ -447,7 +450,8 @@ class PinyinEngine(
         if (first != null && first.length < n) {
             for (e in lexicon.singleChars(first).take(10)) {
                 out += Candidate(
-                    e.word, first.length, Lexicon.score(e.freq) * 0.70, e.pinyin
+                    e.word, first.length,
+                    Lexicon.score(e.freq) * 0.70 - maxOf(0, n - first.length - 2) * 0.55, e.pinyin
                 )
             }
         }
@@ -669,20 +673,39 @@ class PinyinEngine(
         }
         // 4. 分段词候选：每个数字前缀段的整词（孩子/海子/还/海），
         // 与全键 prefixCandidates 同理，保证候选数量充足、相关词在前列。
+        // 分段单字只按可能的第一个音节长度出（cheng'qi'fen'd 的首音节
+        // 是 cheng 不是 bi/ci）：短前缀单字（24->比/此）分数必须随剩余
+        // 位数与音节长度差大幅衰减，否则长串组字时无关单字压过整句
+        // 候选（Lee 实机：cheng'qi'fen'd 候选全是比/别/此/被）。
+        val firstSylLens = lexicon.syllables
+            .filter { syl ->
+                val code = Lexicon.t9Code(syl)
+                code.length in 2 until digits.length && digits.startsWith(code) &&
+                    syl.any { it in "aeiouv" }
+            }
+            .map { it.length }.toSet()
+        val maxFirstSylLen = firstSylLens.maxOrNull() ?: 0
         for (len in 2 until digits.length) {
-            if (len <= 3) {
-                // 分段单字：打词组也要有单个字可选，选后剩余数字继续组字
+            if (len in firstSylLens) {
                 for (e in lexicon.singleCharsByT9(digits.substring(0, len)).take(8)) {
-                    offer(e.word, len, Lexicon.score(e.freq) * 0.70, e.pinyin)
+                    offer(
+                        e.word, len,
+                        Lexicon.score(e.freq) * 0.70 -
+                            maxOf(0, digits.length - len - 2) * 0.55 -
+                            (maxFirstSylLen - len) * 0.8,
+                        e.pinyin
+                    )
                 }
             }
+            if (len < 4 && digits.length > 6) continue
             for (e in lexicon.byT9(digits.substring(0, len))
                 .filter { it.word.length > 1 }.take(4)) {
                 offer(
                     e.word, len,
                     Lexicon.score(e.freq) * 0.75 +
                         len.toDouble() / digits.length * 2.0 -
-                        (digits.length - len) * 0.2,
+                        (digits.length - len) * 0.2 +
+                            maxOf(0, digits.length - len - 3) * 0.5,
                     e.pinyin
                 )
             }
@@ -699,8 +722,8 @@ class PinyinEngine(
         }
         val ranked = ensureSingles(
             demoteCompletions(pool.values, digits.length)
-                .sortedByDescending { it.score }.take(limit)
-        )
+                .sortedByDescending { it.score }
+        ).take(limit)
         // 数字串对应单音节时，该码全部单字可达（生僻字在展开候选后段）
         val singles = lexicon.singleCharsByT9(digits)
         if (singles.isNotEmpty()) {
@@ -779,7 +802,7 @@ class PinyinEngine(
                 Lexicon.score(e.freq) * 0.70, e.pinyin
             )
         }
-        return ensureSingles(pool.values.sortedByDescending { it.score }.take(limit))
+        return ensureSingles(pool.values.sortedByDescending { it.score }).take(limit)
     }
 
     /**

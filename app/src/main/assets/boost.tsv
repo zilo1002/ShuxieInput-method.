@@ -31,7 +31,6 @@ changchun	长春	40000
 changsha	长沙	40000
 changyongyu	常用语	20000
 chao	朝	80000
-cheng	盛	60000
 chengdu	成都	60000
 chengxuyuan	程序员	30000
 chifan	吃饭	20000
@@ -449,3 +448,7 @@ zuo	做	100000
 zuode	做的	60000
 kanhuanjing	看环境	20000
 zhuzhen	逐真	20000
+cheng	乘	20000
+sifen	四分	20000
+fenzhi	分之	15000
+chengfa	乘法	20000

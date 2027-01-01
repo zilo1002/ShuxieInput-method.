@@ -201,6 +201,43 @@ fun main(args: Array<String>) {
         "九键9489436前十 ${zhuZhen.take(10).map { it.word }}，候选 ${zhuZhen.size}"
     )
 
+
+    // 8. 候选与组字拼音对应（Lee 实机：cheng'qi'fen'd 候选全是比/别/此/被）
+    val chengDigits = "24364743363"
+    val chengCands = engine.t9Candidates(chengDigits, limit = 80)
+    val chengTop = chengCands.take(10).map { it.word }
+    val unrelated = setOf("比", "别", "此", "被", "雌", "蹩", "哎", "爱", "车", "必", "刺")
+    val chengSingles = chengCands.take(20)
+        .filter { Lexicon.charCount(it.word) == 1 }
+    check(
+        "原例cheng'qi'fen'd候选对应",
+        chengTop.none { it in unrelated } &&
+            chengSingles.all { it.pinyin.length >= 4 } &&
+            chengCands.take(15).any { it.word == "乘" || it.word == "成" },
+        "前十 $chengTop，前20单字 ${chengSingles.map { it.word + "/" + it.pinyin }}"
+    )
+    val chengDisplay = engine.t9DisplayPinyin(chengDigits, candidates = chengCands)
+    check(
+        "拼音行分隔符只有撇号",
+        !chengDisplay.contains(',') && !chengDisplay.contains('，') &&
+            chengDisplay.contains('\''),
+        "24364743363->$chengDisplay"
+    )
+    // 长串组字抽样：前 12 单字读音必须是首音节量级（长度>=3），
+    // 不许 2 位短前缀单字（比/此类）占位
+    val longCases = listOf(
+        "24364743363", "9437446498633", "5264826546", "9489436"
+    )
+    val relevanceFail = longCases.filter { digits ->
+        engine.t9Candidates(digits, limit = 80).take(12)
+            .filter { Lexicon.charCount(it.word) == 1 }
+            .any { it.pinyin.length < 3 }
+    }
+    check(
+        "长串候选单字相关性", relevanceFail.isEmpty(),
+        "抽样 ${longCases.size} 串，失败 $relevanceFail"
+    )
+
     println(if (failures == 0) "AUDIT PASS" else "AUDIT FAIL ($failures)")
     if (failures > 0) exitProcess(1)
 }

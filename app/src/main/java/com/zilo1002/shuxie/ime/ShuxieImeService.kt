@@ -97,6 +97,7 @@ class ShuxieImeService : InputMethodService() {
     private var capsLock = false
     private var symbolsPage = false
     private var symbolCategory = 0
+    private var symbolPageIndex = 0
     private var numericMode = false
     private var numericPage = false
     private var sensitiveField = false
@@ -674,7 +675,7 @@ class ShuxieImeService : InputMethodService() {
                 ))
                 if (index < syllables.size - 1) {
                     chips.addView(TextView(this).apply {
-                        text = "’"
+                        text = "'"
                         textSize = Design.TEXT_PINYIN * settings.fontScale
                         applyFont()
                         setTextColor(Design.textTertiary(skin()))
@@ -1825,8 +1826,8 @@ area.addView(columns, matchWrap())
 }
 
 private fun buildSymbolKeys(area: LinearLayout) {
-// 符号键盘整版重做：分类页签（常用/中文/英文/数学/货币/特殊）+
-// 每类 10 列 x 4 行均匀网格，键帽内容整组居中；底行返回/空格/删除/回车。
+// 符号键盘：分类页签（常用/中文/英文/数学/货币/特殊）+
+// 四乘四网格（每页 16 个大键，类内分页）；底行返回/空格/删除/回车。
 val s = skin()
 val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 Symbols.CATEGORIES.forEachIndexed { index, cat ->
@@ -1844,22 +1845,58 @@ setColor(if (selected) Design.accentSoft(s) else s.bg)
 }
 isClickable = true
 contentDescription = "符号分类 ${cat.name}"
-setOnClickListener { feedback(); symbolCategory = index; rebuildKeyboard() }
+setOnClickListener { feedback(); symbolCategory = index; symbolPageIndex = 0; rebuildKeyboard() }
 }, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
 setMargins(dp(2f), dp(2f), dp(2f), dp(2f))
 })
 }
 area.addView(tabs, matchWrap())
 val cat = Symbols.CATEGORIES[symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)]
-for (rowStr in cat.symbols.chunked(Symbols.COLUMNS)) {
-addRow(area, rowStr.map { ch ->
+// 四乘四：每页 16 个大键（4 列 x 4 行），类内分页；末页不足补空位保持网格
+val pages = Symbols.pages(cat)
+symbolPageIndex = symbolPageIndex.coerceIn(0, pages.lastIndex)
+val pageSymbols = pages[symbolPageIndex]
+val rows = pageSymbols.chunked(Symbols.COLUMNS).toMutableList()
+while (rows.size < Symbols.ROWS_PER_PAGE) rows += ""
+for (rowStr in rows) {
+val keys = rowStr.map { ch ->
 Key(
 ch.toString(),
 longPress = Symbols.LONG_PRESS[ch] ?: emptyList(),
 desc = "符号 $ch"
 ) { onPunctuation(ch.toString()) }
-})
+}.toMutableList()
+while (keys.size < Symbols.COLUMNS) keys += Key("", func = true) {}
+addRow(area, keys)
 }
+// 分页条：上一页 / 页码 / 下一页（紧凑一行，不占符号网格）
+val pager = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+fun pagerButton(label: String, enabled: Boolean, action: () -> Unit) = TextView(this).apply {
+text = label
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = true)
+setTextColor(if (enabled) s.accent else Design.textTertiary(s))
+gravity = Gravity.CENTER
+includeFontPadding = false
+isClickable = enabled
+contentDescription = label
+setOnClickListener { if (enabled) { feedback(); action() } }
+}
+pager.addView(pagerButton("上一页", symbolPageIndex > 0) {
+symbolPageIndex--; rebuildKeyboard()
+}, LinearLayout.LayoutParams(0, dp(34f), 1f))
+pager.addView(TextView(this).apply {
+text = "${symbolPageIndex + 1} / ${pages.size}"
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont()
+setTextColor(Design.textSecondary(s))
+gravity = Gravity.CENTER
+includeFontPadding = false
+}, LinearLayout.LayoutParams(0, dp(34f), 1f))
+pager.addView(pagerButton("下一页", symbolPageIndex < pages.lastIndex) {
+symbolPageIndex++; rebuildKeyboard()
+}, LinearLayout.LayoutParams(0, dp(34f), 1f))
+area.addView(pager, matchWrap())
 addRow(area, listOf(
 Key("返回", weight = Symbols.BOTTOM_WEIGHTS[0], func = true) {
 feedback(); symbolsPage = false; rebuildKeyboard()

@@ -85,11 +85,14 @@ class DesignTest {
 
     @Test
     fun symbolKeyboardUniformGridNoDuplicates() {
-        // 每行严格 10 列，与全键几何一致
+        // 四乘四：4 列 x 4 行，每页 16 个大键（Lee 实机要求）
+        assertEquals(4, Symbols.COLUMNS)
+        assertEquals(4, Symbols.ROWS_PER_PAGE)
+        assertEquals(16, Symbols.PAGE_SIZE)
         assertEquals(4, Symbols.ROWS.size)
         for (row in Symbols.ROWS) assertEquals(Symbols.COLUMNS, row.length)
-        // 去重：…、~、<>、¥ 等不得重复出现
-        val all = Symbols.ROWS.joinToString("")
+        // 去重：…、~、<>、¥ 等不得重复出现（常用类全部 40 个）
+        val all = Symbols.CATEGORIES[0].symbols
         assertEquals(all.length, all.toSet().size)
         // 常用符号齐全
         for (ch in "，。？！、：；“”‘’《》（）【】@#¥%&*+-=/\\") {
@@ -101,10 +104,10 @@ class DesignTest {
         assertTrue(all.indexOf('（') + 1 == all.indexOf('）'))
         assertTrue(all.indexOf('【') + 1 == all.indexOf('】'))
         // 底行权重合计 10，与上方网格对齐
-        assertEquals(10f, Symbols.BOTTOM_WEIGHTS.sum(), 0.001f)
+        assertEquals(4f, Symbols.BOTTOM_WEIGHTS.sum(), 0.001f)
         // 面板符号同样无重复
         assertEquals(Symbols.PANEL_ALL.size, Symbols.PANEL_ALL.toSet().size)
-        // 六分类页签，每类严格 40 个（10x4 网格）、类内无重复
+        // 六分类页签，每类严格 40 个（4x4 分页 16/16/8）、类内无重复
         assertEquals(
             listOf("常用", "中文", "英文", "数学", "货币", "特殊"),
             Symbols.CATEGORIES.map { it.name }
@@ -112,7 +115,11 @@ class DesignTest {
         for (cat in Symbols.CATEGORIES) {
             assertEquals("${cat.name} 应40个", 40, cat.symbols.length)
             assertEquals("${cat.name} 类内重复", 40, cat.symbols.toSet().size)
-            assertEquals(4, cat.symbols.chunked(Symbols.COLUMNS).size)
+            val pages = Symbols.pages(cat)
+            assertEquals(listOf(16, 16, 8), pages.map { it.length })
+            for (page in pages) {
+                assertTrue(page.chunked(Symbols.COLUMNS).size <= Symbols.ROWS_PER_PAGE)
+            }
         }
         // 长按变体存在且非空
         assertTrue(Symbols.LONG_PRESS.isNotEmpty())
