@@ -1,5 +1,7 @@
 package com.zilo1002.shuxie.ime
 
+import kotlin.math.roundToInt
+
 /**
  * 键盘调节滑杆的纯逻辑（可单元测试）：
  * 高度/字体/抬高三项的滑杆进度与设置值互转，拖动即实时预览，
@@ -26,7 +28,7 @@ object AdjustLogic {
 
     fun heightProgress(value: Float): Int =
         ((value.coerceIn(HEIGHT_MIN, HEIGHT_MAX) - HEIGHT_MIN) * 100)
-            .toInt().coerceIn(0, HEIGHT_STEPS)
+            .roundToInt().coerceIn(0, HEIGHT_STEPS)
 
     fun fontFromProgress(progress: Int): Float =
         (FONT_MIN + progress.coerceIn(0, FONT_STEPS) * 0.01f)
@@ -34,11 +36,21 @@ object AdjustLogic {
 
     fun fontProgress(value: Float): Int =
         ((value.coerceIn(FONT_MIN, FONT_MAX) - FONT_MIN) * 100)
-            .toInt().coerceIn(0, FONT_STEPS)
+            .roundToInt().coerceIn(0, FONT_STEPS)
 
     fun raiseFromProgress(progress: Int): Int = progress.coerceIn(0, RAISE_MAX)
 
     fun raiseProgress(value: Int): Int = value.coerceIn(0, RAISE_MAX)
+
+    /**
+     * 调节预览是否需要重建键盘：高度或字体变了才重建；
+     * 只改抬高时不重建（抬高只改根布局底部边距，立刻跟手；
+     * 高度/字体每次拖动整块重建预览是掉帧来源）。
+     */
+    fun needsPreviewRebuild(last: Snapshot?, current: Snapshot): Boolean =
+        last == null ||
+            last.keyHeightScale != current.keyHeightScale ||
+            last.fontScale != current.fontScale
 
     /** 打开调节面板时记下的原值，取消时原样恢复。 */
     data class Snapshot(val keyHeightScale: Float, val fontScale: Float, val raiseDp: Int)

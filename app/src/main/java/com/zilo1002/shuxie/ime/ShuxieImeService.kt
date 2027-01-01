@@ -23,6 +23,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Choreographer
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -129,6 +130,15 @@ class ShuxieImeService : InputMethodService() {
     // 键盘调节实时预览：打开面板时记原值，取消恢复、松手保存
     private var adjustOriginal: AdjustLogic.Snapshot? = null
     private var adjustPreviewArea: LinearLayout? = null
+    private var adjustPreviewSnapshot: AdjustLogic.Snapshot? = null
+    private var adjustPreviewScheduled = false
+    // 打字热路径缓存：系统服务/振动效果/候选词条控件/气泡窗口都复用，
+    // 不在每次按键时重新创建（反复建控件与窗口是掉帧来源）
+    private var vibratorCached: Vibrator? = null
+    private var audioManagerCached: AudioManager? = null
+    private var vibrateEffectCached: VibrationEffect? = null
+    private val candidatePool = ArrayList<TextView>()
+    private var bubbleContent: TextView? = null
 
     // 组字时需要局部刷新的键（左列音节筛选、1/分词键、全键分词键），
     // 避免每按一键重建整个键盘（卡顿来源）
@@ -537,7 +547,65 @@ class ShuxieImeService : InputMethodService() {
 
     // ---------------- 候选栏 ----------------
 
-    private fun rebuildCandidates() {
+    /**
+     * 候选词条控件池：打字时每按一键候选栏都要刷新，逐个新建 TextView +
+     * StateListDrawable 是主要掉帧来源。按位置复用旧控件只换文字/点击目标；
+     * 位置决定样式（首选强调、其余常规），皮肤变了才重设底色（tag 记皮肤）。
+     */
+    private fun pooledCandidateView(index: Int, cand: Candidate): TextView {
+        val sk = skin()
+        val existing = candidatePool.getOrNull(index)
+        if (existing != null) {
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            existing.text = cand.word
+            existing.textSize = (if (index == 0) {
+                Design.TEXT_CANDIDATE_FIRST
+            } else {
+                Design.TEXT_CANDIDATE
+            }) * settings.fontScale
+            existing.setTextColor(if (index == 0) sk.accent else sk.candidateText)
+            if (existing.tag != sk) {
+                existing.tag = sk
+                existing.background = pressedBackground(
+                    if (index == 0) Design.accentSoft(sk) else sk.bg,
+                    dp(Design.RADIUS_PILL).toFloat()
+                )
+            }
+            existing.contentDescription = "候选 ${cand.word}"
+            existing.setOnClickListener { pickCandidate(cand) }
+            existing.setOnLongClickListener { candidateMenu(cand); true }
+            return existing
+        }
+        val tv = TextView(this).apply {
+            tag = sk
+            text = cand.word
+            textSize = (if (index == 0) {
+                Design.TEXT_CANDIDATE_FIRST
+            } else {
+                Design.TEXT_CANDIDATE
+            }) * settings.fontScale
+            // 首选克制强调：强调色文字 + 浅色底 + 中等字重
+            applyFont(medium = index == 0)
+            setTextColor(if (index == 0) sk.accent else sk.candidateText)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setSingleLine(true)
+            includeFontPadding = false
+            setPadding(dp(Design.CANDIDATE_PAD_H), 0, dp(Design.CANDIDATE_PAD_H), 0)
+            background = pressedBackground(
+                if (index == 0) Design.accentSoft(sk) else sk.bg,
+                dp(Design.RADIUS_PILL).toFloat()
+            )
+            isClickable = true
+            contentDescription = "候选 ${cand.word}"
+            setOnClickListener { pickCandidate(cand) }
+            setOnLongClickListener { candidateMenu(cand); true }
+        }
+        candidatePool.add(tv)
+        return tv
+    }
+
+    private fun rebuildCandidates(composingTextOverride: String? = null) {
         val container = candidateRow ?: return
         // 两行式候选栏（搜狗惯例，Lee 要求）：
         // 上行（22dp）：工具箱图标 + 组字拼音（可点选音节段）+ 关闭键盘图标；
@@ -545,15 +613,17 @@ class ShuxieImeService : InputMethodService() {
         // 九键拼音行显示与已打数字串匹配的最佳切分（ce'shi），跟随首选
         // 候选实时更新、只截到已打位数；已锁定段与未锁定段视觉区分。
         // 无组字时收起候选栏、只显示工具栏一行。
+        // 组字显示只算一次：热路径由 updateComposing 把已算好的文本传进来，
+        // 不再在状态判定与正文里各算一遍（九键要跑切分、跟首选候选读音）
+        val composingText = composingTextOverride ?: displayComposing()
         val bar = DropdownLogic.barState(
-            panel.name, candidates.isNotEmpty(), displayComposing().isNotEmpty()
+            panel.name, candidates.isNotEmpty(), composingText.isNotEmpty()
         )
         container.visibility = if (bar.showCandidateBar) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (bar.showToolbar) View.VISIBLE else View.GONE
         container.removeAllViews()
         container.setBackgroundColor(skin().bg)
         composingLabel?.visibility = View.GONE
-        val composingText = displayComposing()
 
         fun barRow(heightDp: Float): LinearLayout {
             val r = LinearLayout(this).apply {
@@ -619,10 +689,7 @@ class ShuxieImeService : InputMethodService() {
                 nineParts.isNotEmpty() -> nineParts.map { it.text }
                 settings.lang != Lang.ZH || eng == null -> listOf(composingText)
                 composing.contains('\'') -> composing.split('\'')
-                else -> {
-                    val seg = eng.segment(composing)
-                    seg.syllables + listOf(seg.partial).filter { it.isNotEmpty() }
-                }
+                else -> composingText.split('\'')
             }
             val segments = when {
                 nineParts.isNotEmpty() -> {
@@ -723,30 +790,7 @@ class ShuxieImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         candidates.take(80).forEachIndexed { index, cand ->
-            val tv = TextView(this).apply {
-                text = cand.word
-                textSize = (if (index == 0) {
-                    Design.TEXT_CANDIDATE_FIRST
-                } else {
-                    Design.TEXT_CANDIDATE
-                }) * settings.fontScale
-                // 首选克制强调：强调色文字 + 浅色底 + 中等字重
-                applyFont(medium = index == 0)
-                setTextColor(if (index == 0) skin().accent else skin().candidateText)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                setSingleLine(true)
-                includeFontPadding = false
-                setPadding(dp(Design.CANDIDATE_PAD_H), 0, dp(Design.CANDIDATE_PAD_H), 0)
-                background = pressedBackground(
-                    if (index == 0) Design.accentSoft(skin()) else skin().bg,
-                    dp(Design.RADIUS_PILL).toFloat()
-                )
-                isClickable = true
-                contentDescription = "候选 ${cand.word}"
-                setOnClickListener { pickCandidate(cand) }
-                setOnLongClickListener { candidateMenu(cand); true }
-            }
+            val tv = pooledCandidateView(index, cand)
             inner.addView(tv, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
             ).apply { setMargins(dp(1f), 0, dp(1f), 0) })
@@ -870,7 +914,7 @@ class ShuxieImeService : InputMethodService() {
         } else {
             ic()?.setComposingText(text, 1)
         }
-        rebuildCandidates()
+        rebuildCandidates(text)
         refreshComposingKeys()
         if (panel == Panel.CANDIDATES) rebuildKeyboard()
     }
@@ -1124,17 +1168,20 @@ class ShuxieImeService : InputMethodService() {
     private fun feedback() {
         if (settings.vibrate) {
             try {
-                val vibrator = getSystemService(Vibrator::class.java)
+                val vibrator = vibratorCached
+                    ?: getSystemService(Vibrator::class.java).also { vibratorCached = it }
                 // minSdk 35 远高于 O，旧 vibrate(long) 分支是死代码，直接用 VibrationEffect
-                vibrator?.vibrate(
-                    VibrationEffect.createOneShot(10, VibrationEffect.DEFAULT_AMPLITUDE)
-                )
+                val effect = vibrateEffectCached
+                    ?: VibrationEffect.createOneShot(10, VibrationEffect.DEFAULT_AMPLITUDE)
+                        .also { vibrateEffectCached = it }
+                vibrator?.vibrate(effect)
             } catch (_: Exception) {
             }
         }
         if (settings.sound) {
             try {
-                val am = getSystemService(AudioManager::class.java)
+                val am = audioManagerCached
+                    ?: getSystemService(AudioManager::class.java).also { audioManagerCached = it }
                 am?.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.4f)
             } catch (_: Exception) {
             }
@@ -1266,33 +1313,44 @@ class ShuxieImeService : InputMethodService() {
         }
     }
 
-    /** 按键按下气泡：在键上方放大显示字母，跟随皮肤配色；松手即消失。 */
+    /**
+     * 按键气泡：复用同一内容控件与窗口对象，只更新文字和锚点位置。
+     * 旧实现每次按压都新建 TextView/GradientDrawable/PopupWindow 并挂窗
+     * ——打字时每键一次窗口操作，是按下反馈卡顿的来源。
+     */
     private fun showKeyBubble(anchor: View, text: String) {
-        dismissKeyBubble()
         val s = skin()
         val bubbleHeight = dp(56f)
-        val content = TextView(this).apply {
-            this.text = text
-            textSize = if (text.length <= 1) 28f else 21f
-            applyFont(medium = true)
-            letterSpacing = if (text.length > 1) 0.06f else 0f
-            setTextColor(s.keyText)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            background = GradientDrawable().apply {
+        val content = bubbleContent
+            ?: TextView(this).apply { bubbleContent = this }
+        content.text = text
+        content.textSize = if (text.length <= 1) 28f else 21f
+        content.applyFont(medium = true)
+        content.letterSpacing = if (text.length > 1) 0.06f else 0f
+        content.setTextColor(s.keyText)
+        content.gravity = Gravity.CENTER
+        content.includeFontPadding = false
+        if (content.tag != s) {
+            content.tag = s
+            content.background = GradientDrawable().apply {
                 cornerRadius = dp(Design.RADIUS_BUBBLE).toFloat()
                 setColor(s.keyBg)
                 setStroke(dp(1f), Design.hairline(s))
             }
         }
         val width = if (anchor.width > 0) anchor.width else dp(56f)
-        bubblePopup = PopupWindow(content, width, bubbleHeight, false).apply {
+        val popup = bubblePopup ?: PopupWindow(content, width, bubbleHeight, false).apply {
             isTouchable = false
             elevation = dp(6f).toFloat()
-            try {
-                showAsDropDown(anchor, 0, -(anchor.height + bubbleHeight + dp(6f)))
-            } catch (_: Exception) {
+        }.also { bubblePopup = it }
+        try {
+            val yOff = -(anchor.height + bubbleHeight + dp(6f))
+            if (popup.isShowing) {
+                popup.update(anchor, 0, yOff, width, bubbleHeight)
+            } else {
+                popup.showAsDropDown(anchor, 0, yOff)
             }
+        } catch (_: Exception) {
         }
         // 先撤掉上一个键的延迟关闭：连按两键时旧回调会把新键的气泡提前关掉
         bubbleDismiss?.let { handler.removeCallbacks(it) }
@@ -1308,7 +1366,7 @@ class ShuxieImeService : InputMethodService() {
             bubblePopup?.dismiss()
         } catch (_: Exception) {
         }
-        bubblePopup = null
+        // bubblePopup 保留对象下次复用（只更新文字与位置），不置空重建窗口
     }
 
     private var deleteRepeat: Runnable? = null
@@ -2225,6 +2283,9 @@ class ShuxieImeService : InputMethodService() {
         val frame = FrameLayout(this)
         val preview = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         adjustPreviewArea = preview
+        adjustPreviewSnapshot = AdjustLogic.Snapshot(
+            settings.keyHeightScale, settings.fontScale, settings.raiseDp
+        )
         frame.addView(preview, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -2239,19 +2300,42 @@ class ShuxieImeService : InputMethodService() {
         buildKeys(preview)
     }
 
-    /** 调节滑杆拖动时只刷新预览键盘与抬高边距，不重建面板（滑杆不跳）。 */
+    /**
+     * 调节滑杆拖动：抬高边距立刻生效（跟手）；高度/字体预览不再在每个
+     * 进度事件里整块重建键盘（旧实现拖动掉帧、滑杆像不灵敏），
+     * 合并到下一帧只重建一次，且只改抬高时不重建、只改高度时不重建候选栏。
+     */
     private fun refreshAdjustPreview() {
         root?.setPadding(
             dp(Design.PAD_BAR_H), dp(2f), dp(Design.PAD_BAR_H),
             dp(6f) + dp(settings.raiseDp.toFloat())
         )
+        if (adjustPreviewScheduled) return
+        adjustPreviewScheduled = true
+        Choreographer.getInstance().postFrameCallback {
+            adjustPreviewScheduled = false
+            applyAdjustPreview()
+        }
+    }
+
+    private fun applyAdjustPreview() {
+        if (panel != Panel.ADJUST) return
         val preview = adjustPreviewArea ?: return
+        val current = AdjustLogic.Snapshot(
+            settings.keyHeightScale, settings.fontScale, settings.raiseDp
+        )
+        if (!AdjustLogic.needsPreviewRebuild(adjustPreviewSnapshot, current)) {
+            adjustPreviewSnapshot = current
+            return
+        }
+        val fontChanged = adjustPreviewSnapshot?.fontScale != current.fontScale
+        adjustPreviewSnapshot = current
         nineLeftColumn = null
         nineOneKey = null
         fullShiftKey = null
         preview.removeAllViews()
         buildKeys(preview)
-        rebuildCandidates()
+        if (fontChanged) rebuildCandidates()
     }
 
     private fun buildMorePanel(area: LinearLayout) {

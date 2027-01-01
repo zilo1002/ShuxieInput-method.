@@ -24,6 +24,9 @@ object BundledFont {
     @Volatile
     private var loadFailed = false
 
+    @Volatile
+    private var cachedBold: Typeface? = null
+
     /** 内置字体；加载失败时回退系统无衬线，绝不崩溃。 */
     fun get(context: Context): Typeface {
         cached?.let { return it }
@@ -38,9 +41,13 @@ object BundledFont {
         }
     }
 
-    /** [medium] 用内置字体的合成粗体区分功能键/标题，普通文本常规字重。 */
+    /** [medium] 用内置字体的合成粗体区分功能键/标题，普通文本常规字重。粗体只合成一次并缓存：打字时每次新建控件都要设字体，不缓存会在主线程反复合成。 */
     fun get(context: Context, medium: Boolean): Typeface {
         val base = get(context)
-        return if (medium) Typeface.create(base, Typeface.BOLD) else base
+        if (!medium) return base
+        cachedBold?.let { return it }
+        val bold = Typeface.create(base, Typeface.BOLD)
+        cachedBold = bold
+        return bold
     }
 }
