@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.6 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.7 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.6 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.7 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.1.6）：
+按实际代码核实（0.1.1.7）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -188,6 +188,15 @@ ShuxieInput-method./
 ## 📜 版本历史
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+
+### [0.1.1.7] — 2027-01-02
+
+- 修复：音节锁定等于没锁——锁定 lang/tao/jin 后无整词时旧实现回退未过滤候选（还是看还仅）。改为按锁定音节逐段组合（浪涛尽/郎陶进），锁定后候选一律与锁定音节对应，绝不回退
+- 修复：拼音差一位字不对——in/ing、en/eng、an/ang 尾音节近似容错（不依赖模糊音开关），九键末音节少打一位也召回整句；kan huan jin 与 kan huan jing 前列均含看环境
+- 修复：九键键帽字母底部裁切（ABC 下半截被切、JKL 成 IKI）——恢复字体内边距，字号按键高封顶（字体放大/键盘调矮自动降档），空格键小字缩短为「0·语音」不换行
+- 修复：候选只有词组没单字/数量太少有重复——单字保底（前 12 至少 3 个单字）、展开面板词组/单字分区、锁定 bi/ci 与 zhu/zhen 候选充足（逐真首选）；审计门禁加候选数量/重复率/单字存在率检查
+- 改进：键盘调节改紧凑小面板（标题 36dp + 三行滑杆各 36dp + 提示行 22dp = 166dp），只占键盘上方一小条，下方真键盘实时预览完整可见；文案无密码/锁定字样
+- 说明：debug 测试构建，未经真机验证
 
 ### [0.1.1.6] — 2027-01-01
 
@@ -293,7 +302,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.6 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.7 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -341,7 +350,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.6 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.7 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -361,7 +370,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.1.6):
+Verified against the actual code (0.1.1.7):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -417,6 +426,15 @@ ShuxieInput-method./
 ## 📜 Version History
 
 Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.1.9 is 0.1.2.0).
+
+### [0.1.1.7] — 2027-01-02
+
+- Fixed: syllable locking did nothing — with lang/tao/jin locked and no whole word, the old code fell back to unfiltered candidates. Now candidates are composed segment-by-segment from the locked syllables （浪涛尽/郎陶进） and always match the lock, never falling back
+- Fixed: one-letter-off pinyin gave wrong characters — near-tail tolerance for in/ing, en/eng, an/ang (independent of fuzzy toggles), and 9-key last-syllable one-digit-short sentence recall; both kan huan jin and kan huan jing rank 看环境 at the front
+- Fixed: 9-key key-cap letters clipped at the bottom (ABC cut, JKL looked like IKI) — font padding restored, type size capped by key height (auto-steps down when font is enlarged or keyboard shortened), space-key hint shortened to "0·语音" so it never wraps
+- Fixed: candidates were phrases only, too few, with duplicates — single characters guaranteed (at least 3 in the first 12), expanded panel split into phrase/single sections, locked bi/ci and zhu/zhen yield plentiful candidates （逐真 first); audit gate now checks candidate count, duplicates, and single-character presence
+- Improved: keyboard adjustment is now a compact strip panel (36dp title + three 36dp slider rows + 22dp hint row = 166dp) above the keyboard, with the real keyboard fully visible for live preview; no password/lock wording anywhere
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.6] — 2027-01-01
 

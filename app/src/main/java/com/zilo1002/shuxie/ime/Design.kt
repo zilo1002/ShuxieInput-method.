@@ -65,6 +65,36 @@ object Design {
     fun syllableTextSize(syllable: String): Float =
         if (syllable.length >= 6) 12.5f else 14f
 
+    // ---- 键盘调节紧凑面板（dp）：只占键盘上方一小条，不遮挡预览 ----
+    const val ADJUST_TITLE_DP = 36f     // 标题行：取消/键盘调节/完成
+    const val ADJUST_ROW_DP = 36f       // 每行滑杆：标签+滑杆+数值
+    const val ADJUST_HINT_DP = 22f      // 底部提示+恢复默认一行
+    /** 调节面板总高（不含下方真键盘预览）：36+3*36+22=166dp。 */
+    const val ADJUST_PANEL_DP = ADJUST_TITLE_DP + ADJUST_ROW_DP * 3 + ADJUST_HINT_DP
+
+    /**
+     * 键帽字号封顶（防裁切）：双行键（数字小字+字母主字）总高
+     * 主字*1.25 + 小字(主字*0.5)*1.25，单行键 主字*1.3，
+     * 都不得超过键高减 8dp 内边距。用户字体放大/键盘调矮时自动降档，
+     * 字母下半截不许被键帽切掉（实机反馈 ABC 底部裁切、JKL 成 IKI）。
+     */
+    fun keyTextSizeSp(
+        baseSp: Float,
+        fontScale: Float,
+        keyHeightScale: Float,
+        hasSub: Boolean
+    ): Float {
+        val keyDp = KeyboardGeometry.KEY_HEIGHT_DP * keyHeightScale
+        val avail = (keyDp - 8f).coerceAtLeast(18f)
+        val lineFactor = if (hasSub) 1.25f + 0.5f * 1.25f else 1.3f
+        val cap = avail / lineFactor
+        return minOf(baseSp * fontScale, cap).coerceAtLeast(10f)
+    }
+
+    /** 双行键帽文字估算高度（dp），单元测试断言不超键高。 */
+    fun keyTextHeightDp(textSizeSp: Float, hasSub: Boolean): Float =
+        textSizeSp * if (hasSub) (1.25f + 0.5f * 1.25f) else 1.3f
+
     // ---- 颜色派生（纯 ARGB 运算） ----
 
     /** 两色混合：[ratio] 为 [b] 的占比（0..1）。 */

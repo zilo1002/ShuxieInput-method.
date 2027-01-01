@@ -165,6 +165,42 @@ fun main(args: Array<String>) {
         "23744->$display，9437446498633->$display2"
     )
 
+    // 7. 候选数量/去重/单字门禁（Lee 对比视频：bi'ci 只剩 3 个还有重复）
+    val quantityCases = listOf(
+        "bici" to engine.candidates("bici", limit = 80),
+        "2424" to engine.t9Candidates("2424", limit = 80),
+        "2424锁定bi/ci" to engine.t9Candidates(
+            "2424", limit = 80, lockedSyllables = listOf("bi", "ci")
+        ),
+        "5264826546" to engine.t9Candidates("5264826546", limit = 80),
+        "kanhuanjin" to engine.candidates("kanhuanjin", limit = 80),
+        "9489436锁定zhu/zhen" to engine.t9Candidates(
+            "9489436", limit = 80, lockedSyllables = listOf("zhu", "zhen")
+        )
+    )
+    for ((name, cands) in quantityCases) {
+        val words = cands.map { it.word }
+        val dup = words.size - words.toSet().size
+        val singlesIn12 = cands.take(12).count { Lexicon.charCount(it.word) == 1 }
+        check(
+            "候选数量-$name",
+            cands.size >= 20 && dup == 0 && singlesIn12 >= 3,
+            "候选 ${cands.size}，重复 $dup，前12单字 $singlesIn12，前十 ${words.take(10)}"
+        )
+    }
+    val biCiTop = engine.t9Candidates("2424", limit = 80).take(10).map { it.word }
+    check(
+        "原例bi'ci", "彼此" in biCiTop,
+        "九键2424前十 $biCiTop，展开候选 ${engine.t9Candidates("2424", limit = 80).size}"
+    )
+
+    val zhuZhen = engine.t9Candidates("9489436", limit = 80)
+    check(
+        "原例逐真", zhuZhen.firstOrNull()?.word == "逐真" &&
+            zhuZhen.size >= 20,
+        "九键9489436前十 ${zhuZhen.take(10).map { it.word }}，候选 ${zhuZhen.size}"
+    )
+
     println(if (failures == 0) "AUDIT PASS" else "AUDIT FAIL ($failures)")
     if (failures > 0) exitProcess(1)
 }

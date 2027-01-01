@@ -196,6 +196,33 @@ class PinyinEngine(
      * 用户已经打完这句，多出来的字是预测不是输入。打字中途无整词时
      * 补全照常在前（如 2374 的测试）。
      */
+    /**
+     * 单字保底：词组之后必须有单字可选（Lee 实机：bi ci 展开全是词组）。
+     * 前 12 个候选里至少 3 个单字，不够就把最高分单字提到第 6/9/12 位，
+     * 其余顺序不变；选单字后剩余拼音继续组字（consumed 为首段长度）。
+     */
+    fun ensureSingles(ranked: List<Candidate>): List<Candidate> {
+        if (ranked.size <= 3) return ranked
+        val singles = ranked.filter { Lexicon.charCount(it.word) == 1 }
+        if (singles.isEmpty()) return ranked
+        val head = ranked.take(12)
+        val have = head.count { Lexicon.charCount(it.word) == 1 }
+        if (have >= 3) return ranked
+        val promote = singles.filter { it !in head }.take(3 - have)
+        if (promote.isEmpty()) return ranked
+        val rest = ranked.filter { it !in promote }
+        val out = ArrayList<Candidate>()
+        var pi = 0
+        rest.forEachIndexed { idx, cand ->
+            out += cand
+            if ((idx == 4 || idx == 7 || idx == 10) && pi < promote.size) {
+                out += promote[pi++]
+            }
+        }
+        while (pi < promote.size) out += promote[pi++]
+        return out
+    }
+
     private fun demoteCompletions(
         pool: Collection<Candidate>,
         inputLength: Int
@@ -208,7 +235,12 @@ class PinyinEngine(
             when {
                 // 补全多余字：预测不压整句
                 it.consumed >= inputLength && it.pinyin.length > inputLength ->
-                    it.copy(score = it.score - 7.0)
+                    // 补全罚分按多出的字母数算：只差一个 g 的「看环境」
+                    // (kanhuanjin->kanhuanjing) 不该和多两个字的预测同罚
+                    it.copy(
+                        score = it.score -
+                            minOf(7.0, 2.0 + (it.pinyin.length - inputLength) * 1.5)
+                    )
                 // 分段候选（只消耗前段）：整句/整词在前，分段在后，
                 // 不许单个「这」压过「这是你做的」整句首选
                 it.consumed < inputLength ->
@@ -296,6 +328,18 @@ class PinyinEngine(
             }
         }
 
+        // 5b. 尾音节近似容错（不依赖模糊音开关）：in/ing、en/eng、an/ang
+        // 差一位是最高频的打错（如想打看环境打成 kanhuanjin），整句与整词
+        // 都要能召回正确词，罚分低于精确候选、不压过拼音全对的候选。
+        for (variant in nearTailVariants(input)) {
+            for (e in lexicon.exact(variant).take(3)) {
+                offer(e.word, input.length, Lexicon.score(e.freq) + 2.0, e.pinyin)
+            }
+            sentenceCandidates(variant).take(3).forEach {
+                offer(it.word, input.length, it.score - 2.5, it.pinyin)
+            }
+        }
+
         // 6. 容错：打错一位（换/漏/多/颠倒一个字母）也要出候选，
         // 如 nihap -> 你好。只在候选很少时生成编辑距离 1 的变体查精确词，
         // 变体数约 26*(2n+1)，n<=16 时千次内 map 查询，不拖慢打字。
@@ -307,8 +351,10 @@ class PinyinEngine(
             }
         }
 
-        val ranked = demoteCompletions(pool.values, input.length)
-            .sortedByDescending { it.score }.take(limit)
+        val ranked = ensureSingles(
+            demoteCompletions(pool.values, input.length)
+                .sortedByDescending { it.score }.take(limit)
+        )
         // 单音节输入：该音节全部单字都要可达（展开候选里找得到），
         // 常用字已在前列，生僻字按词频排在后面补齐，不被 60 条上限截掉。
         if (input in lexicon.syllables) {
@@ -641,8 +687,20 @@ class PinyinEngine(
                 )
             }
         }
-        val ranked = demoteCompletions(pool.values, digits.length)
-            .sortedByDescending { it.score }.take(limit)
+        // 5. 尾音节差一位容错：末音节少打一位（如 jin 本想打 jing，
+        // 九键少按一个 4）时，补一位数字的整句候选也要召回，
+        // 否则 kan huan jin 只有看还仅/看还尽，看环境永远出不来。
+        if (digits.length >= 6) {
+            for (d in '2'..'9') {
+                t9SentenceCandidates(digits + d).take(2).forEach {
+                    offer(it.word, digits.length, it.score - 2.5, it.pinyin)
+                }
+            }
+        }
+        val ranked = ensureSingles(
+            demoteCompletions(pool.values, digits.length)
+                .sortedByDescending { it.score }.take(limit)
+        )
         // 数字串对应单音节时，该码全部单字可达（生僻字在展开候选后段）
         val singles = lexicon.singleCharsByT9(digits)
         if (singles.isNotEmpty()) {
@@ -681,7 +739,10 @@ class PinyinEngine(
             when {
                 code == digits ->
                     offer(e.word, digits.length, Lexicon.score(e.freq) + 8.0, e.pinyin)
-                code.startsWith(digits) ->
+                code.startsWith(digits) &&
+                    Lexicon.charCount(e.word) <= locked.size + 1 ->
+                    // 补全不许拼凑重复：锁定 bi/ci 时「彼此彼此」(4字)
+                    // 这类远超锁定段数的词不占位
                     offer(
                         e.word, digits.length,
                         Lexicon.score(e.freq) + 3.0 - (code.length - digits.length) * 0.8,
@@ -698,9 +759,71 @@ class PinyinEngine(
                 offer(cand.word, cand.consumed, cand.score + 2.0, cand.pinyin)
             }
         }
-        // 兜底：锁定后无词时退回普通候选，避免候选栏空白
-        if (pool.isEmpty()) return t9Candidates(digits, limit)
-        return pool.values.sortedByDescending { it.score }.take(limit)
+        // 按锁定音节逐段组合：锁定 lang/tao/jin 时词库没有整词，
+        // 必须给出浪涛尽/郎陶进这类逐段对应候选。旧实现无整词时
+        // 回退普通候选，锁定了等于没锁（候选纹丝不动），已根除：
+        // 锁定后候选一律与锁定音节对应，绝不回退未过滤候选。
+        val lockedLen = T9Filter.lockedCodeLength(locked)
+        for (combo in lockedSegmentCombos(locked)) {
+            offer(
+                combo.word,
+                if (lockedLen >= digits.length) digits.length else lockedLen,
+                combo.score, prefix
+            )
+        }
+        // 首锁定音节单字也可选（分段选字，剩余数字继续组字）；
+        // 锁定全部音节时同样要有单字（bi/ci 锁定后只有词组是旧问题）
+        for (e in lexicon.singleChars(locked.first()).take(12)) {
+            offer(
+                e.word, locked.first().length,
+                Lexicon.score(e.freq) * 0.70, e.pinyin
+            )
+        }
+        return ensureSingles(pool.values.sortedByDescending { it.score }.take(limit))
+    }
+
+    /**
+     * 按锁定音节逐段组合候选：DP over 音节序列，段可以是跨音节整词
+     * （浪涛）也可以是单字（尽），保证锁定 lang/tao/jin 必有
+     * 浪涛尽这类与锁定音节逐字对应的候选，而不是空白或未过滤候选。
+     */
+    fun lockedSegmentCombos(locked: List<String>): List<Candidate> {
+        if (locked.isEmpty()) return emptyList()
+        data class Path(val score: Double, val words: List<String>)
+        val n = locked.size
+        val best = Array(n + 1) { mutableListOf<Path>() }
+        best[0] += Path(0.0, emptyList())
+        for (i in 0 until n) {
+            if (best[i].isEmpty()) continue
+            for (j in i + 1..n) {
+                val py = locked.subList(i, j).joinToString("")
+                val hits = lexicon.exact(py)
+                val options = if (j == i + 1) {
+                    hits.filter { it.word.length == 1 }.take(8) +
+                        hits.filter { it.word.length > 1 }.take(2)
+                } else {
+                    hits.filter { it.word.length > 1 }.take(4)
+                }
+                for (top in options) {
+                    val segScore = if (top.word.length == 1) {
+                        Lexicon.score(top.freq) * 0.6 - WORD_PENALTY - 1.0
+                    } else segmentScore(top)
+                    for (path in best[i]) {
+                        best[j] += Path(path.score + segScore, path.words + top.word)
+                    }
+                }
+                best[j] = best[j].sortedByDescending { it.score }
+                    .distinctBy { it.words }.take(10).toMutableList()
+            }
+        }
+        return best[n].take(20).mapIndexed { idx, path ->
+            Candidate(
+                path.words.joinToString(""),
+                locked.sumOf { it.length },
+                sentenceScore(path.score, path.words.size) + 4.0 - idx * 1.2,
+                locked.joinToString("")
+            )
+        }
     }
 
     /** 九键分词隔断后的候选：按隔断切段组合，整串精确词字数对上段数时优先。 */
@@ -801,6 +924,35 @@ class PinyinEngine(
             }
         }
         return out
+    }
+
+    /**
+     * 近似音节变体：in<->ing、en<->eng、an<->ang 单处互换。
+     * 只换韵尾、不动声母，是打字最常见的差一位（jin/jing、chen/cheng）。
+     */
+    fun nearTailVariants(input: String): List<String> {
+        val rules = listOf(
+            "ing" to "in", "in" to "ing",
+            "eng" to "en", "en" to "eng",
+            "ang" to "an", "an" to "ang"
+        )
+        val out = LinkedHashSet<String>()
+        for ((from, to) in rules) {
+            var idx = input.indexOf(from)
+            while (idx >= 0 && out.size < 12) {
+                // in->ing 时避免把已有 ing 的 in 再叠成 ingg
+                if (!(from == "in" && input.startsWith("ing", idx)) &&
+                    !(from == "en" && input.startsWith("eng", idx)) &&
+                    !(from == "an" && input.startsWith("ang", idx))
+                ) {
+                    out += input.substring(0, idx) + to +
+                        input.substring(idx + from.length)
+                }
+                idx = input.indexOf(from, idx + 1)
+            }
+        }
+        out.remove(input)
+        return out.toList()
     }
 
     /** 按模糊音规则生成变体拼音（最多 24 个）。 */

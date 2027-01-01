@@ -37,6 +37,7 @@ import android.widget.PopupWindow
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.content.res.ColorStateList
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -671,7 +672,7 @@ class ShuxieImeService : InputMethodService() {
                 ))
                 if (index < syllables.size - 1) {
                     chips.addView(TextView(this).apply {
-                        text = "'"
+                        text = "’"
                         textSize = Design.TEXT_PINYIN * settings.fontScale
                         applyFont()
                         setTextColor(Design.textTertiary(skin()))
@@ -1154,31 +1155,38 @@ return TextView(this).apply {
 if (key.sub.isNotEmpty()) {
 val full = key.sub + "\n" + key.label
 text = SpannableString(full).apply {
-setSpan(RelativeSizeSpan(0.52f), 0, key.sub.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+setSpan(RelativeSizeSpan(0.5f), 0, key.sub.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 setSpan(
 ForegroundColorSpan(Design.textTertiary(s)), 0, key.sub.length,
 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 )
 }
-setLineSpacing(dp(1f).toFloat(), 1.0f)
+setLineSpacing(0f, 1.0f)
 } else {
 text = key.label
 }
 // 字号层级走设计令牌；功能键中等字重，字母/汉字键常规字重
 applyFont(medium = key.func)
-textSize = (when {
+// 字号按键高封顶：字体放大/键盘调矮时自动降档，字母不裁切
+textSize = Design.keyTextSizeSp(
+when {
 key.sub.isNotEmpty() -> Design.TEXT_KEY_SUB_MAIN
 key.label.length == 1 -> Design.TEXT_KEY_SINGLE
 key.label.length == 2 -> Design.TEXT_KEY_DOUBLE
 else -> Design.TEXT_KEY_MULTI
-}) * settings.fontScale
+},
+settings.fontScale, settings.keyHeightScale * rows,
+key.sub.isNotEmpty()
+)
 if (key.label.length in 3..4 && key.label.all { it in 'A'..'Z' }) {
 letterSpacing = 0.06f
 }
 setTextColor(if (key.func) s.funcKeyText else s.keyText)
 gravity = Gravity.CENTER
 maxLines = if (key.sub.isNotEmpty()) 2 else 1
-includeFontPadding = false
+// 保留字体内边距：关掉会切掉字母下半截（ABC 底部裁切实机反馈）
+includeFontPadding = true
+setPadding(dp(1f), dp(2f), dp(1f), dp(2f))
 background = bg
 isClickable = true
 contentDescription = key.desc.ifEmpty { key.label }
@@ -1550,7 +1558,7 @@ columnKey(col2, nineKey('2', "ABC"))
 columnKey(col2, nineKey('5', "JKL"))
 columnKey(col2, nineKey('8', "TUV"))
 columnKey(col2, Key(
-"空格", sub = "0 · 长按语音", desc = "空格，点按选词，长按语音输入，滑动移光标",
+"空格", sub = "0·语音", desc = "空格，点按选词，长按语音输入，滑动移光标",
 longAction = { startVoice() }
 ) { onSpace() })
 
@@ -1834,7 +1842,11 @@ text = title
 textSize = Design.TEXT_PANEL_TITLE * settings.fontScale
 applyFont(medium = true)
 setTextColor(skin().candidateText)
-setPadding(dp(14f), dp(12f), dp(14f), dp(8f))
+maxLines = 1
+setSingleLine(true)
+ellipsize = android.text.TextUtils.TruncateAt.END
+gravity = Gravity.CENTER_VERTICAL
+setPadding(dp(14f), dp(10f), dp(6f), dp(8f))
 }
 row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 val back = TextView(this).apply {
@@ -1954,10 +1966,11 @@ gridButtons(area, items, columns = 4, heightDp = 64f)
 }
 
 /**
- * 键盘调节（实时预览）：上方三条滑杆（高度/字体/抬高），下方就是真键盘。
- * 拖动滑杆键盘高度与字号立即变化、抬高立即顶起，不点确定才生效；
- * 松手保存，取消恢复打开面板时的原值，完成保留当前值。
- * 面板不遮挡预览——滑杆区紧凑，键盘完整露在下方。
+ * 键盘调节（紧凑小面板 + 实时预览）：面板只占键盘上方一小条
+ * （标题 36dp + 三行滑杆各 36dp + 提示行 22dp = 166dp，
+ * 见 Design.ADJUST_PANEL_DP），下方真键盘完整可见可试打。
+ * 拖动滑杆高度/字号/抬高立即变化，松手保存，取消恢复原值。
+ * 文案只有高度/字体/抬高与取消/完成/恢复默认，无密码/锁定/付费字样。
  */
 private fun buildAdjustPanel(area: LinearLayout) {
 if (adjustOriginal == null) {
@@ -1965,7 +1978,17 @@ adjustOriginal = AdjustLogic.Snapshot(
 settings.keyHeightScale, settings.fontScale, settings.raiseDp
 )
 }
-// 标题行：取消 / 键盘调节 / 完成
+val card = LinearLayout(this).apply {
+orientation = LinearLayout.VERTICAL
+background = GradientDrawable().apply {
+cornerRadius = dp(Design.RADIUS_CARD).toFloat()
+setColor(Design.accentSoft(skin()))
+setStroke(dp(1f), Design.hairline(skin()))
+}
+setPadding(dp(6f), dp(2f), dp(6f), dp(4f))
+}
+area.addView(card, matchWrap())
+// 标题行：取消 / 键盘调节 / 完成（36dp，按钮克制）
 val titleRow = LinearLayout(this).apply {
 orientation = LinearLayout.HORIZONTAL
 gravity = Gravity.CENTER_VERTICAL
@@ -1973,11 +1996,11 @@ gravity = Gravity.CENTER_VERTICAL
 fun titleButton(label: String, action: () -> Unit): TextView =
 TextView(this).apply {
 text = label
-textSize = Design.TEXT_TAB * settings.fontScale
+textSize = Design.TEXT_TAB
 applyFont(medium = true)
 setTextColor(skin().accent)
 gravity = Gravity.CENTER
-setPadding(dp(14f), dp(10f), dp(14f), dp(6f))
+setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
 isClickable = true
 contentDescription = label
 setOnClickListener { feedback(); action() }
@@ -1995,19 +2018,18 @@ rebuildAll()
 })
 titleRow.addView(TextView(this).apply {
 text = "键盘调节"
-textSize = Design.TEXT_PANEL_TITLE * settings.fontScale
+textSize = Design.TEXT_PANEL_TITLE
 applyFont(medium = true)
 setTextColor(skin().candidateText)
 gravity = Gravity.CENTER
-setPadding(dp(8f), dp(10f), dp(8f), dp(6f))
-}, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+}, LinearLayout.LayoutParams(0, dp(Design.ADJUST_TITLE_DP), 1f))
 titleRow.addView(titleButton("完成") {
 adjustOriginal = null
 store.saveSettings(settings)
 panel = Panel.NONE
 rebuildAll()
 })
-area.addView(titleRow, matchWrap())
+card.addView(titleRow, matchWrap())
 
 fun sliderRow(
 label: String,
@@ -2019,18 +2041,18 @@ onChange: (Int) -> Unit
 val row = LinearLayout(this).apply {
 orientation = LinearLayout.HORIZONTAL
 gravity = Gravity.CENTER_VERTICAL
-setPadding(dp(14f), dp(2f), dp(14f), dp(2f))
+setPadding(dp(8f), 0, dp(8f), 0)
 }
 row.addView(TextView(this).apply {
 text = label
-textSize = Design.TEXT_PANEL_ITEM * settings.fontScale
+textSize = Design.TEXT_PANEL_ITEM
 applyFont(medium = true)
 setTextColor(skin().candidateText)
 gravity = Gravity.CENTER_VERTICAL
-}, LinearLayout.LayoutParams(dp(44f), ViewGroup.LayoutParams.WRAP_CONTENT))
+}, LinearLayout.LayoutParams(dp(40f), dp(Design.ADJUST_ROW_DP)))
 val valueLabel = TextView(this).apply {
 text = valueText()
-textSize = Design.TEXT_PANEL_SMALL * settings.fontScale
+textSize = Design.TEXT_PANEL_SMALL
 applyFont()
 setTextColor(Design.textSecondary(skin()))
 gravity = Gravity.CENTER
@@ -2039,6 +2061,8 @@ val seek = SeekBar(this).apply {
 this.max = max
 this.progress = progress
 contentDescription = "${label}调节滑杆"
+progressTintList = ColorStateList.valueOf(skin().accent)
+thumbTintList = ColorStateList.valueOf(skin().accent)
 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
 override fun onProgressChanged(
 seekBar: SeekBar?, value: Int, fromUser: Boolean
@@ -2056,12 +2080,12 @@ store.saveSettings(settings)
 })
 }
 row.addView(seek, LinearLayout.LayoutParams(
-0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+0, dp(Design.ADJUST_ROW_DP), 1f
 ))
 row.addView(valueLabel, LinearLayout.LayoutParams(
-dp(52f), ViewGroup.LayoutParams.WRAP_CONTENT
+dp(48f), dp(Design.ADJUST_ROW_DP)
 ))
-area.addView(row, matchWrap())
+card.addView(row, matchWrap())
 }
 
 sliderRow(
@@ -2080,11 +2104,20 @@ AdjustLogic.raiseProgress(settings.raiseDp),
 { "${settings.raiseDp}dp" }
 ) { settings.raiseDp = AdjustLogic.raiseFromProgress(it) }
 
-val resetRow = LinearLayout(this).apply {
+// 提示行：说明 + 恢复默认，一行 22dp
+val hintRow = LinearLayout(this).apply {
 orientation = LinearLayout.HORIZONTAL
-gravity = Gravity.CENTER
+gravity = Gravity.CENTER_VERTICAL
+setPadding(dp(8f), 0, dp(2f), 0)
 }
-resetRow.addView(titleButton("恢复默认") {
+hintRow.addView(TextView(this).apply {
+text = "拖动滑杆，下方键盘实时预览"
+textSize = Design.TEXT_PANEL_SMALL
+applyFont()
+setTextColor(Design.textSecondary(skin()))
+gravity = Gravity.CENTER_VERTICAL
+}, LinearLayout.LayoutParams(0, dp(Design.ADJUST_HINT_DP), 1f))
+hintRow.addView(titleButton("恢复默认") {
 settings.keyHeightScale = 1f
 settings.fontScale = 1f
 settings.raiseDp = 0
@@ -2092,7 +2125,7 @@ store.saveSettings(settings)
 rebuildKeyboard()
 rebuildCandidates()
 })
-area.addView(resetRow, matchWrap())
+card.addView(hintRow, matchWrap())
 
 // 实时预览：下方就是当前真键盘（可直接试打），滑杆拖动立即重建预览
 val preview = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -2714,25 +2747,52 @@ gridButtons(area, items, columns = 2, heightDp = 56f)
  * 高度与键盘区对齐，收起入口在标题行与候选栏展开图标两处。
  */
 private fun buildCandidatesPanel(area: LinearLayout) {
-panelTitle(area, "全部候选（长按置顶/降权/删词）")
+panelTitle(area, "全部候选 · 长按置顶/降权/删词")
 val scroll = ScrollView(this).apply { isFillViewport = true }
 val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+// 分区：词组在前、单字成段在后（Lee 实机：展开全是词组没单字）
+val ordered = candidates.withIndex().sortedBy {
+if (it.value.word.length == 1) 1 else 0
+}.map { it.index to it.value }
+fun sectionHeader(text: String) {
+container.addView(TextView(this).apply {
+this.text = text
+textSize = Design.TEXT_PANEL_SMALL * settings.fontScale
+applyFont(medium = true)
+setTextColor(Design.textSecondary(skin()))
+setPadding(dp(14f), dp(8f), dp(14f), dp(2f))
+}, matchWrap())
+}
 // 按显示宽度打包：每行容量 10 单位，候选占 max(2, 字数+1) 单位
-val rows = ArrayList<List<Pair<Int, Candidate>>>()
+val rows = ArrayList<Pair<Boolean, List<Pair<Int, Candidate>>>>()
 var currentRow = ArrayList<Pair<Int, Candidate>>()
+var currentSingle = false
 var used = 0
-candidates.forEachIndexed { index, cand ->
+ordered.forEach { (index, cand) ->
+val isSingle = cand.word.length == 1
+if (isSingle != currentSingle && currentRow.isNotEmpty()) {
+rows += currentSingle to currentRow
+currentRow = ArrayList()
+used = 0
+}
+currentSingle = isSingle
 val units = maxOf(2, cand.word.length + 1).coerceAtMost(10)
 if (used + units > 10 && currentRow.isNotEmpty()) {
-rows += currentRow
+rows += currentSingle to currentRow
 currentRow = ArrayList()
 used = 0
 }
 currentRow += index to cand
 used += units
 }
-if (currentRow.isNotEmpty()) rows += currentRow
-for (rowItems in rows) {
+if (currentRow.isNotEmpty()) rows += currentSingle to currentRow
+var headerShown = -1
+for ((rowSingle, rowItems) in rows) {
+val section = if (rowSingle) 1 else 0
+if (section != headerShown) {
+sectionHeader(if (rowSingle) "单字" else "词组")
+headerShown = section
+}
 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
 for ((index, cand) in rowItems) {
 val isFirst = index == 0
