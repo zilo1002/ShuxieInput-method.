@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1.4 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.5 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1.4 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.5 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.1.4）：
+按实际代码核实（0.1.1.5）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -186,6 +186,15 @@ ShuxieInput-method./
 ## 📜 版本历史
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+
+### [0.1.1.5] — 2027-01-01
+
+- 设计：整套 UI 设计系统——设计令牌（颜色派生/圆角/间距/字号字重层级）统一键盘、候选栏、工具栏、各面板与设置页；默认系统无衬线字体（显式 sans-serif，不跟随设备手写字体）；图标统一线条矢量风格，不再用 emoji 当图标；首选/选中态改为克制的强调色文字加浅色底；键帽发丝描边与背景分层，空格键语音提示融入键面小字
+- 改进：候选栏改两行式——上行组字拼音（可点选音节段）加工具箱/关闭键盘小图标，下行候选横滑加展开小图标；拼音显示与实际输入一一对应（切分只加分隔符、九键显示锁定音节加未锁定数字，不自动补全改写）；一行至少看得到 4 个单字候选
+- 改进：符号键盘重做——统一 10 列网格、符号去重按类排列（中文标点/括号引号成对/常用/英文数学），底行与上方对齐；工具栏图标尺寸统一
+- 修复：单字打不出来——单音节全部单字进展开候选（常用在前、生僻在后），单字可达率 61.4% → 约 100%（27485/27486，唯一例外是读音 xx 的「働」）；「生僻字」shengpizi/九键 743647494 首选，僻/龘/犇/淼/焱/垚/䶮 均可达；打词组候选含首音节单字，选字后剩余拼音继续组字
+- 修复：九键音节筛选列可上下滚动，全部匹配音节可达（不再固定 4 个），选中态保持
+- 说明：debug 测试构建，未经真机验证
 
 ### [0.1.1.4] — 2027-01-01
 
@@ -271,7 +280,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1.4 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.5 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -319,7 +328,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1.4 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.5 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -339,7 +348,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.1.4):
+Verified against the actual code (0.1.1.5):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -393,6 +402,15 @@ ShuxieInput-method./
 ## 📜 Version History
 
 Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.1.9 is 0.1.2.0).
+
+### [0.1.1.5] — 2027-01-01
+
+- Design: a real UI design system — design tokens (derived colors, radii, spacing, type scale) unify keyboard, candidate bar, toolbar, panels, and settings; explicit system sans-serif (no device handwriting font); consistent line-style vector icons instead of emoji icons; restrained accent-text-on-soft-tint selection states; hairline key borders; voice hint integrated into the space key
+- Improved: two-row candidate bar — composing pinyin (tap a segment to edit) with toolbox/close icons on top, scrolling candidates with an expand icon below; pinyin display matches actual input exactly (segmentation only adds separators; 9-key shows locked syllables plus remaining digits, no auto-completion rewriting); at least 4 single-character candidates visible
+- Improved: symbol keyboard rebuilt — uniform 10-column grid, deduplicated symbols grouped by type (Chinese punctuation, paired brackets/quotes, common, English/math), bottom row aligned; uniform toolbar icon sizes
+- Fixed: single characters unreachable — all single characters for a syllable now appear in the expanded candidates (common first, rare later); single-character reachability 61.4% → ~100% (27485/27486; sole exception 働 read "xx"); 生僻字 is top candidate for shengpizi / 9-key 743647494; 僻/龘/犇/淼/焱/垚/䶮 all reachable; phrase typing includes first-syllable single-character options, remaining pinyin keeps composing after picking one
+- Fixed: 9-key syllable filter column scrolls vertically; all matching syllables reachable (no fixed 4), selection state preserved
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1.4] — 2027-01-01
 

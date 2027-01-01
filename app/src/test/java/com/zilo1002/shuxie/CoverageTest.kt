@@ -212,18 +212,18 @@ class CoverageTest {
         assertTrue(idle.toolboxVisible)
         assertEquals(null, idle.expandLabel)
 
-        // 组字中：候选栏（工具箱在最左）+ 展开∨ + 关闭键盘
+        // 组字中：候选栏（工具箱在最左）+ 展开图标 + 关闭键盘
         val composing = DropdownLogic.barState("NONE", true, true)
         assertTrue(composing.showCandidateBar)
         assertFalse(composing.showToolbar)
         assertTrue(composing.toolboxVisible)
-        assertEquals("展开∨", composing.expandLabel)
+        assertEquals("展开", composing.expandLabel)
         assertTrue(composing.closeKeyboardVisible)
 
         // 展开面板打开：候选栏保留，按钮变收起
         val expanded = DropdownLogic.barState("CANDIDATES", true, true)
         assertTrue(expanded.showCandidateBar)
-        assertEquals("收起∧", expanded.expandLabel)
+        assertEquals("收起", expanded.expandLabel)
         assertTrue(expanded.toolboxVisible)
         assertTrue(expanded.closeKeyboardVisible)
 

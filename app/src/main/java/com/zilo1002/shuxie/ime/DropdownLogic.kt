@@ -8,7 +8,7 @@ package com.zilo1002.shuxie.ime
  *   右上角不放语言胶囊；
  * - 组字时顶部是候选栏：最左保留工具箱下拉入口，右侧候选展开与关闭键盘
  *   两个按钮分开、互不误触；
- * - 点候选展开打开多行候选面板，展开按钮变「收起」；工具箱下拉与候选
+ * - 点候选展开打开多行候选面板，展开图标变「收起」图标；工具箱下拉与候选
  *   展开互不冲突，任一时刻只开一个面板。
  */
 object DropdownLogic {
@@ -46,8 +46,8 @@ object DropdownLogic {
             showToolbar = !showCandidateBar,
             toolboxVisible = true,
             expandLabel = when {
-                candidatesPanel -> "收起∧"
-                showCandidateBar && hasCandidates -> "展开∨"
+                candidatesPanel -> "收起"
+                showCandidateBar && hasCandidates -> "展开"
                 else -> null
             },
             closeKeyboardVisible = true

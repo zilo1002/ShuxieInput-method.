@@ -46,16 +46,20 @@ sed 's|<manifest |<manifest package="com.zilo1002.shuxie" |' \
   --java "$BUILD/gen" \
   --min-sdk-version 35 \
   --target-sdk-version 35 \
-  --version-code 6 \
-  --version-name 0.1.1.4 \
+  --version-code 7 \
+  --version-name 0.1.1.5 \
   "$BUILD/res.zip"
 
 echo "== kotlinc =="
 find "$ROOT/app/src/main/java" -name '*.kt' > "$BUILD/sources.txt"
+find "$BUILD/gen" -name '*.java' >> "$BUILD/sources.txt"
 "$KOTLINC" @"$BUILD/sources.txt" \
   -classpath "$ANDROID_JAR" \
   -jvm-target 17 \
   -d "$BUILD/classes"
+# R 类由 aapt2 生成，kotlinc 只读 Java 源码不产字节码，单独 javac
+"$JAVA_HOME/bin/javac" -classpath "$ANDROID_JAR" -d "$BUILD/classes" \
+  $(find "$BUILD/gen" -name '*.java')
 
 echo "== d8 =="
 find "$BUILD/classes" -name '*.class' > "$BUILD/classes.txt"
@@ -72,6 +76,6 @@ if [ ! -f "$BUILD/debug.keystore" ]; then
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
 "$APKSIGNER" sign --ks "$BUILD/debug.keystore" --ks-pass pass:android \
-  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.4-debug.apk" "$BUILD/aligned.apk"
-"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.4-debug.apk" | head -5
-echo "APK: $BUILD/shuxie-v0.1.1.4-debug.apk"
+  --key-pass pass:android --out "$BUILD/shuxie-v0.1.1.5-debug.apk" "$BUILD/aligned.apk"
+"$APKSIGNER" verify --verbose "$BUILD/shuxie-v0.1.1.5-debug.apk" | head -5
+echo "APK: $BUILD/shuxie-v0.1.1.5-debug.apk"

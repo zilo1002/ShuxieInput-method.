@@ -22,6 +22,10 @@ class Lexicon private constructor(
     private val byInitials: Map<String, List<LexEntry>>
     private val byT9: Map<String, List<LexEntry>>
     private val sortedT9Codes: List<String>
+    // 单字全量索引（不截断）：生僻字也要可达，常用在前、生僻在后。
+    // byT9 每码只留 80 条会把生僻单字截掉，单字另建索引绕开截断。
+    private val singlesByPinyin: Map<String, List<LexEntry>>
+    private val singlesByT9: Map<String, List<LexEntry>>
 
     init {
         // 词条按词频降序排一次，三组索引 groupBy 后天然保持词频序，
@@ -40,7 +44,17 @@ class Lexicon private constructor(
         byT9 = byFreq.groupBy { t9Cache.getOrPut(it.pinyin) { t9Code(it.pinyin) } }
             .mapValues { (_, v) -> v.take(80) }
         sortedT9Codes = byT9.keys.sorted()
+        val singles = byFreq.filter { it.word.length == 1 }
+        singlesByPinyin = singles.groupBy { it.pinyin }
+        singlesByT9 = singles.groupBy { t9Cache.getOrPut(it.pinyin) { t9Code(it.pinyin) } }
     }
+
+    /** 某音节的全部单字（词频降序，不截断），含生僻字。 */
+    fun singleChars(pinyin: String): List<LexEntry> = singlesByPinyin[pinyin].orEmpty()
+
+    /** 九键码对应的全部单字（词频降序，不截断），含生僻字。 */
+    fun singleCharsByT9(digits: String): List<LexEntry> =
+        singlesByT9[digits].orEmpty()
 
     fun exact(pinyin: String): List<LexEntry> = byPinyin[pinyin].orEmpty()
 

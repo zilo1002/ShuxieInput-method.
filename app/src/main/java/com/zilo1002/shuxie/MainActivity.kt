@@ -3,6 +3,7 @@ package com.zilo1002.shuxie
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -30,9 +31,27 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private var root: LinearLayout? = null
 
-    private val ink = Color.parseColor("#2B2B2B")
+    // 与键盘同一设计语言（宣纸）：暖纸底、白卡片、深绿强调、系统无衬线
+    private val ink = Color.parseColor("#2B2620")
     private val accent = Color.parseColor("#2E5E4E")
-    private val muted = Color.parseColor("#6B6252")
+    private val muted = Color.parseColor("#6B6152")
+    private val paper = Color.parseColor("#EAE2D3")
+    private val card = Color.parseColor("#FFFFFF")
+    private val hairline = Color.parseColor("#D8CEB8")
+
+    private fun TextView.applyFont(medium: Boolean = false): TextView {
+        typeface = Typeface.create(
+            if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL
+        )
+        return this
+    }
+
+    private fun cardBackground(fill: Int = card): GradientDrawable =
+        GradientDrawable().apply {
+            cornerRadius = dp(12f).toFloat()
+            setColor(fill)
+            setStroke(dp(1f), hairline)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,7 +90,7 @@ class MainActivity : Activity() {
         this.text = text
         textSize = size
         setTextColor(ink)
-        setTypeface(typeface, Typeface.BOLD)
+        applyFont(medium = true)
         setPadding(0, dp(26f), 0, dp(8f))
         includeFontPadding = true
     }
@@ -79,6 +98,7 @@ class MainActivity : Activity() {
     private fun body(text: String): TextView = TextView(this).apply {
         this.text = text
         textSize = 15f
+        applyFont()
         setTextColor(muted)
         setPadding(0, dp(2f), 0, dp(8f))
         setLineSpacing(0f, 1.25f)
@@ -87,6 +107,10 @@ class MainActivity : Activity() {
     private fun button(text: String, action: () -> Unit): Button = Button(this).apply {
         this.text = text
         textSize = 16f
+        applyFont(medium = true)
+        setTextColor(accent)
+        background = cardBackground()
+        stateListAnimator = null
         minHeight = dp(52f)
         setOnClickListener { action() }
         val lp = LinearLayout.LayoutParams(
@@ -108,6 +132,7 @@ class MainActivity : Activity() {
         row.addView(TextView(this).apply {
             text = label
             textSize = 16f
+            applyFont()
             setTextColor(ink)
             gravity = android.view.Gravity.CENTER_VERTICAL
             setLineSpacing(0f, 1.2f)
@@ -127,7 +152,7 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20f), dp(16f), dp(20f), dp(32f))
-            setBackgroundColor(Color.parseColor("#FAF7F2"))
+            setBackgroundColor(paper)
         }
         root = col
 
@@ -152,6 +177,9 @@ class MainActivity : Activity() {
         col.addView(EditText(this).apply {
             hint = "在这里试打：拼音、九键、中英德日韩切换…"
             textSize = 17f
+            applyFont()
+            setTextColor(ink)
+            background = cardBackground()
             minLines = 3
             setPadding(dp(14f), dp(12f), dp(14f), dp(12f))
             setLineSpacing(0f, 1.3f)
@@ -224,6 +252,7 @@ class MainActivity : Activity() {
                     "${phrase.abbr} → ${phrase.text}"
                 } else phrase.text
                 textSize = 15f
+                applyFont()
                 setTextColor(ink)
                 setPadding(0, dp(8f), 0, dp(8f))
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -237,8 +266,8 @@ class MainActivity : Activity() {
             })
             col.addView(row)
         }
-        val abbrInput = EditText(this).apply { hint = "缩写（可空，如 dz）"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
-        val phraseInput = EditText(this).apply { hint = "常用语内容"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
+        val abbrInput = EditText(this).apply { hint = "缩写（可空，如 dz）"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
+        val phraseInput = EditText(this).apply { hint = "常用语内容"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
         col.addView(abbrInput)
         col.addView(phraseInput)
         col.addView(button("添加常用语") {
@@ -267,6 +296,7 @@ class MainActivity : Activity() {
                 row.addView(TextView(this).apply {
                     text = "$word（$pinyin · $count 次）"
                     textSize = 15f
+                    applyFont()
                     setTextColor(ink)
                     setPadding(0, dp(8f), 0, dp(8f))
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -281,8 +311,8 @@ class MainActivity : Activity() {
                 col.addView(row)
             }
         }
-        val newWord = EditText(this).apply { hint = "自造词（如人名）"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
-        val newPinyin = EditText(this).apply { hint = "拼音（如 mujin）"; minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
+        val newWord = EditText(this).apply { hint = "自造词（如人名）"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
+        val newPinyin = EditText(this).apply { hint = "拼音（如 mujin）"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
         col.addView(newWord)
         col.addView(newPinyin)
         col.addView(button("添加自造词") {
@@ -340,7 +370,7 @@ class MainActivity : Activity() {
         col.addView(body(
             "键盘最左边是工具箱：键盘调节、抬高、单手、夜间、繁体、皮肤、" +
                 "定制工具栏都在里面，更多设置在最后。右上角 ⌄ 关闭键盘；" +
-                "候选栏右侧「展开∨」看全部候选；组字拼音可点某段改拼音；" +
+                "候选栏右侧展开图标看全部候选；组字拼音可点某段改拼音；" +
                 "长按空格语音输入，空格左右滑动移光标；" +
                 "长按候选词可置顶、降权、删词；长按中/英键可选语言。\n" +
                 "问题与建议：github.com/zilo1002/ShuxieInput-method. 的 Issues。"

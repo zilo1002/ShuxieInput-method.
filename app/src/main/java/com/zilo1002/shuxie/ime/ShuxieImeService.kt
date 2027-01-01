@@ -30,7 +30,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.widget.ImageView
 import android.widget.PopupWindow
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -38,6 +40,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.zilo1002.shuxie.MainActivity
+import com.zilo1002.shuxie.R
 import com.zilo1002.shuxie.data.EmojiData
 import com.zilo1002.shuxie.data.KeyboardChoice
 import com.zilo1002.shuxie.data.KeyboardMode
@@ -221,13 +224,42 @@ class ShuxieImeService : InputMethodService() {
     private fun skin(): Skin = Skins.get(settings.skin, settings.nightMode)
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).toInt()
 
+    /**
+     * 设计系统字体：显式系统无衬线，不跟随设备手写/艺术字体。
+     * [medium] 用 sans-serif-medium（功能键/标题/首选），普通文本 sans-serif。
+     */
+    private fun TextView.applyFont(medium: Boolean = false): TextView {
+        typeface = Typeface.create(
+            if (medium) Design.FONT_FAMILY_MEDIUM else Design.FONT_FAMILY,
+            Typeface.NORMAL
+        )
+        return this
+    }
+
+    /** 统一线条图标按钮（工具箱/展开/关闭/语音等），不用 emoji 当图标。 */
+    private fun iconButton(
+        resId: Int, desc: String, tint: Int, bgColor: Int? = null,
+        action: () -> Unit
+    ): ImageView = ImageView(this).apply {
+        setImageResource(resId)
+        setColorFilter(tint)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
+        if (bgColor != null) {
+            background = pressedBackground(bgColor, dp(Design.RADIUS_CARD).toFloat())
+        }
+        isClickable = true
+        contentDescription = desc
+        setOnClickListener { action() }
+    }
+
     override fun onCreateInputView(): View {
         settings = store.loadSettings()
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(skin().bg)
             // 全面屏手势防冲突：底部留安全边距
-            setPadding(0, dp(4f), 0, dp(6f) + settings.raiseDp.let { dp(it.toFloat()) })
+            setPadding(dp(Design.PAD_BAR_H), dp(2f), dp(Design.PAD_BAR_H), dp(6f) + settings.raiseDp.let { dp(it.toFloat()) })
         }
         val leftSpacer = View(this)
         val rightSpacer = View(this)
@@ -240,11 +272,15 @@ class ShuxieImeService : InputMethodService() {
         outer.addView(rightSpacer, LinearLayout.LayoutParams(0, 1))
         applyOneHand(outer, leftSpacer, rightSpacer)
 
-        toolbarRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        toolbarRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         column.addView(toolbarRow, matchWrap())
 
         composingLabel = TextView(this).apply {
-            textSize = 14f * settings.fontScale
+            textSize = Design.TEXT_PINYIN * settings.fontScale
+            applyFont()
             setTextColor(skin().accent)
             setPadding(dp(12f), dp(2f), dp(12f), 0)
             visibility = View.GONE
@@ -252,10 +288,10 @@ class ShuxieImeService : InputMethodService() {
         }
         column.addView(composingLabel, matchWrap())
 
-        candidateRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        column.addView(candidateRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(44f)
-        ))
+        candidateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        column.addView(candidateRow, matchWrap())
 
         keyboardArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(keyboardArea, matchWrap())
@@ -285,7 +321,7 @@ class ShuxieImeService : InputMethodService() {
     private fun rebuildAll() {
         val view = root ?: return
         view.setBackgroundColor(skin().bg)
-        view.setPadding(0, dp(4f), 0, dp(6f) + dp(settings.raiseDp.toFloat()))
+        view.setPadding(dp(Design.PAD_BAR_H), dp(2f), dp(Design.PAD_BAR_H), dp(6f) + dp(settings.raiseDp.toFloat()))
         if (view.childCount == 3) {
             applyOneHand(view, view.getChildAt(0), view.getChildAt(2))
         }
@@ -296,22 +332,27 @@ class ShuxieImeService : InputMethodService() {
 
     // ---------------- 工具栏 ----------------
 
+    /** 工具栏图标（统一线条风格矢量图，不用 emoji 当图标）。 */
+    private fun toolbarIcon(id: String): Int? = when (id) {
+        "toolbox" -> R.drawable.ic_toolbox
+        "phrases" -> R.drawable.ic_phrases
+        "emoji" -> R.drawable.ic_emoji
+        "keyboard" -> R.drawable.ic_keyboard
+        "clipboard" -> R.drawable.ic_clipboard
+        "settings" -> R.drawable.ic_settings
+        else -> null
+    }
+
     private fun toolbarLabel(id: String): String = when (id) {
-        "toolbox" -> "☰"
-        "phrases" -> "💬"
-        "emoji" -> "😀"
-        "keyboard" -> "⌨"
         "lang" -> LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang)
         "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键" else "全键"
-        "clipboard" -> "📋"
         "symbols" -> "符"
-        "settings" -> "⚙"
         else -> id
     }
 
     private fun toolbarDesc(id: String): String = when (id) {
         "toolbox" -> "工具箱"
-        "phrases" -> "💬"
+        "phrases" -> "常用语"
         "emoji" -> "表情"
         "keyboard" -> "键盘选择"
         "lang" -> "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘"
@@ -322,27 +363,19 @@ class ShuxieImeService : InputMethodService() {
         else -> id
     }
 
-    /** 按下高亮背景：普通态原色，按下态同色加深/变亮，圆角统一。 */
-    private fun pressedBackground(color: Int, radius: Float): StateListDrawable {
+    /** 按下高亮背景：普通态原色带发丝描边，按下态克制加深/变亮，圆角走设计令牌。 */
+    private fun pressedBackground(
+        color: Int, radius: Float, stroke: Boolean = false
+    ): StateListDrawable {
         fun shape(c: Int) = GradientDrawable().apply {
             cornerRadius = radius
             setColor(c)
+            if (stroke) setStroke(dp(1f), Design.hairline(skin()))
         }
         return StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), shape(shade(color)))
+            addState(intArrayOf(android.R.attr.state_pressed), shape(Design.pressed(color)))
             addState(intArrayOf(), shape(color))
         }
-    }
-
-    private fun shade(color: Int): Int {
-        val luminance = (0.299 * Color.red(color) + 0.587 * Color.green(color) +
-            0.114 * Color.blue(color)) / 255.0
-        val f = if (luminance > 0.5) 0.86f else 1.35f
-        return Color.rgb(
-            (Color.red(color) * f).toInt().coerceIn(0, 255),
-            (Color.green(color) * f).toInt().coerceIn(0, 255),
-            (Color.blue(color) * f).toInt().coerceIn(0, 255)
-        )
     }
 
     private fun rebuildToolbar() {
@@ -351,59 +384,63 @@ class ShuxieImeService : InputMethodService() {
         row.setBackgroundColor(skin().bg)
         // 语言切换在键盘下边中/英键，工具栏不再放语言胶囊；
         // 右上角固定关闭键盘（搜狗等正常输入法惯例）。
+        // 图标统一线条风格；只有九键/全键、符号用文字（信息本身是文字）。
         val items = settings.toolbarItems.ifEmpty { Settings.DEFAULT_TOOLBAR }
             .filter { it != "lang" }
         for (id in items) {
-            val prominent = id == "lang" || id == "mode" || id == "keyboard"
-            val btn = TextView(this).apply {
-                text = toolbarLabel(id)
-                textSize = (if (prominent) 15.5f else 15f) * settings.fontScale
-                if (prominent) setTypeface(typeface, Typeface.BOLD)
-                setTextColor(if (prominent) skin().funcKeyText else skin().toolbarText)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                setSingleLine(true)
-                includeFontPadding = false
-                setPadding(dp(2f), 0, dp(2f), 0)
-                isClickable = true
-                contentDescription = toolbarDesc(id)
-                if (prominent) {
-                    // 语言/键盘切换是高频入口：做成醒目胶囊按钮，一眼找得到、热区够大
-                    background = pressedBackground(skin().funcKeyBg, dp(16f).toFloat())
+            val icon = toolbarIcon(id)
+            val view: View = if (icon != null) {
+                iconButton(icon, toolbarDesc(id), Design.textSecondary(skin())) {
+                    onToolbar(id)
                 }
-                setOnClickListener { onToolbar(id) }
-                if (id == "lang" || id == "mode") {
-                    setOnLongClickListener { panel = Panel.LANG; rebuildKeyboard(); true }
+            } else {
+                // 九键/全键是高频入口：浅色胶囊 + 中等字重，一眼找得到
+                TextView(this).apply {
+                    text = toolbarLabel(id)
+                    textSize = Design.TEXT_TOOLBAR * settings.fontScale
+                    applyFont(medium = true)
+                    setTextColor(skin().funcKeyText)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setSingleLine(true)
+                    includeFontPadding = false
+                    setPadding(dp(10f), 0, dp(10f), 0)
+                    background = pressedBackground(
+                        skin().funcKeyBg, dp(Design.RADIUS_PILL).toFloat()
+                    )
+                    isClickable = true
+                    contentDescription = toolbarDesc(id)
+                    setOnClickListener { onToolbar(id) }
+                    if (id == "mode") {
+                        setOnLongClickListener { panel = Panel.LANG; rebuildKeyboard(); true }
+                    }
                 }
             }
-            val weight = when (id) {
-                "phrases" -> 1.3f
-                "mode" -> 1.25f
-                "lang" -> 1.25f
-                "keyboard" -> 1.0f
-                "emoji", "toolbox" -> 0.8f
-                else -> 1f
+            val lp = if (icon != null) {
+                LinearLayout.LayoutParams(
+                    dp(Design.BAR_ICON_BUTTON_DP), dp(Design.BAR_HEIGHT_DP)
+                )
+            } else {
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
+                ).apply { setMargins(dp(4f), 0, dp(4f), 0) }
             }
-            val lp = LinearLayout.LayoutParams(0, dp(42f), weight)
-            if (prominent) lp.setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
-            row.addView(btn, lp)
+            row.addView(view, lp)
         }
+        // 剩余空间推开右侧语音与关闭，图标组左对齐、间距均匀
+        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         // 语音入口（第二入口；主入口是长按空格）
-        row.addView(TextView(this).apply {
-            text = "🎤"
-            textSize = 16f
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
-            isClickable = true
-            contentDescription = "语音输入"
-            setOnClickListener { feedback(); startVoice() }
-        }, LinearLayout.LayoutParams(dp(48f), dp(42f)).apply {
-            setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
-        })
+        row.addView(
+            iconButton(R.drawable.ic_mic, "语音输入", Design.textSecondary(skin())) {
+                feedback(); startVoice()
+            },
+            LinearLayout.LayoutParams(
+                dp(Design.BAR_ICON_BUTTON_DP), dp(Design.BAR_HEIGHT_DP)
+            )
+        )
         row.addView(closeKeyboardButton(), LinearLayout.LayoutParams(
-            dp(48f), dp(42f)
-        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
+            dp(Design.BAR_ICON_BUTTON_DP), dp(Design.BAR_HEIGHT_DP)
+        ))
     }
 
     private fun onToolbar(id: String) {
@@ -431,31 +468,17 @@ class ShuxieImeService : InputMethodService() {
         rebuildCandidates()
     }
 
-    /** 右上角关闭/收起键盘（正常输入法惯例位置）。 */
-    private fun closeKeyboardButton(): TextView = TextView(this).apply {
-        text = "⌄"
-        textSize = 20f
-        setTextColor(skin().toolbarText)
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
-        isClickable = true
-        contentDescription = "关闭键盘"
-        setOnClickListener { feedback(); requestHideSelf(0) }
-    }
+    /** 右上角关闭/收起键盘（正常输入法惯例位置），小图标不占候选空间。 */
+    private fun closeKeyboardButton(): ImageView =
+        iconButton(
+            R.drawable.ic_chevron_down, "关闭键盘", Design.textSecondary(skin())
+        ) { feedback(); requestHideSelf(0) }
 
-    /** 工具箱下拉入口（候选栏最左，组字时也不能消失）。 */
-    private fun toolboxButton(): TextView = TextView(this).apply {
-        text = "☰"
-        textSize = 17f
-        setTextColor(skin().toolbarText)
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
-        isClickable = true
-        contentDescription = "工具箱下拉"
-        setOnClickListener { feedback(); togglePanel(Panel.TOOLBOX) }
-    }
+    /** 工具箱下拉入口（候选栏最左，组字时也不能消失），小图标不占候选空间。 */
+    private fun toolboxButton(): ImageView =
+        iconButton(
+            R.drawable.ic_toolbox, "工具箱下拉", Design.textSecondary(skin())
+        ) { feedback(); togglePanel(Panel.TOOLBOX) }
 
     /** 点按中/英键：中文与上次外语一键互切，不再五种轮换。 */
     private fun toggleLang() {
@@ -493,20 +516,36 @@ class ShuxieImeService : InputMethodService() {
     // ---------------- 候选栏 ----------------
 
     private fun rebuildCandidates() {
-        val row = candidateRow ?: return
-        // 候选栏与工具栏共用一行高度：有组字/候选时显示候选栏，否则显示工具栏。
-        // 组字时工具箱下拉入口保留在候选栏最左，右上角关闭键盘恒在，
-        // 候选展开与关闭键盘分开（展开是文字胶囊，关闭是 ⌄ 图标）。
+        val container = candidateRow ?: return
+        // 两行式候选栏（搜狗惯例，Lee 要求）：
+        // 上行（22dp）：工具箱图标 + 组字拼音（可点选音节段）+ 关闭键盘图标；
+        // 下行（40dp）：候选词横滑 + 展开图标。
+        // 拼音显示与用户实际输入一一对应：切分只加分隔符，不自动补全改写；
+        // 九键显示已锁定音节 + 未锁定数字，不拿首选候选读音冒充已输入拼音。
+        // 无组字时收起候选栏、只显示工具栏一行。
         val bar = DropdownLogic.barState(
             panel.name, candidates.isNotEmpty(), displayComposing().isNotEmpty()
         )
-        row.visibility = if (bar.showCandidateBar) View.VISIBLE else View.GONE
+        container.visibility = if (bar.showCandidateBar) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (bar.showToolbar) View.VISIBLE else View.GONE
-        row.removeAllViews()
-        row.setBackgroundColor(skin().bg)
+        container.removeAllViews()
+        container.setBackgroundColor(skin().bg)
         composingLabel?.visibility = View.GONE
         val composingText = displayComposing()
+
+        fun barRow(heightDp: Float): LinearLayout {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            container.addView(r, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)
+            ))
+            return r
+        }
+
         if (candidates.isEmpty()) {
+            val row = barRow(Design.BAR_HEIGHT_DP)
             val hint = TextView(this).apply {
                 text = when {
                     composingText.isNotEmpty() -> composingText
@@ -514,82 +553,96 @@ class ShuxieImeService : InputMethodService() {
                     settings.incognito -> "无痕模式"
                     else -> "舒写 · ${settings.lang.label}"
                 }
-                textSize = 14f * settings.fontScale
-                setTextColor(skin().toolbarText)
+                textSize = Design.TEXT_PINYIN * settings.fontScale
+                applyFont()
+                setTextColor(Design.textTertiary(skin()))
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12f), 0, dp(12f), 0)
+                setPadding(dp(8f), 0, dp(8f), 0)
             }
             row.addView(toolboxButton(), LinearLayout.LayoutParams(
-                dp(44f), ViewGroup.LayoutParams.MATCH_PARENT
-            ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
+                dp(Design.BAR_ICON_BUTTON_DP), ViewGroup.LayoutParams.MATCH_PARENT
+            ))
             row.addView(hint, LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
             ))
             row.addView(closeKeyboardButton(), LinearLayout.LayoutParams(
-                dp(48f), ViewGroup.LayoutParams.MATCH_PARENT
-            ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
+                dp(Design.BAR_ICON_BUTTON_DP), ViewGroup.LayoutParams.MATCH_PARENT
+            ))
             return
         }
-        row.addView(toolboxButton(), LinearLayout.LayoutParams(
-            dp(44f), ViewGroup.LayoutParams.MATCH_PARENT
-        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
+
+        // ---- 上行：工具箱 + 拼音段 + 关闭键盘 ----
+        val pinyinRow = barRow(Design.BAR_PINYIN_ROW_DP)
+        pinyinRow.addView(toolboxButton(), LinearLayout.LayoutParams(
+            dp(Design.BAR_ICON_BUTTON_DP), ViewGroup.LayoutParams.MATCH_PARENT
+        ))
         if (composingText.isNotEmpty()) {
-            // 组字拼音按音节段显示、每段可点选编辑（说错拼音点该段改，
-            // 不必整串删掉重打）；选中段高亮，打字替换该段。
             val chips = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
             }
             val eng = engine
-            val top = candidates.firstOrNull()
+            // 拼音段只来自用户输入本身的切分，不用候选读音回填
             val syllables = when {
-                settings.lang != Lang.ZH || eng == null ->
-                    listOf(composingText)
+                settings.lang != Lang.ZH || eng == null -> listOf(composingText)
                 settings.keyboardMode == KeyboardMode.NINE ->
-                    if (top == null || top.pinyin.isEmpty()) listOf(composing)
-                    else eng.displaySyllables(top.pinyin, top)
+                    lockedSyllables + listOf(
+                        T9Filter.remainingDigits(composing, lockedSyllables)
+                    ).filter { it.isNotEmpty() }
                 composing.contains('\'') -> composing.split('\'')
-                else -> eng.displaySyllables(composing, top)
+                else -> {
+                    val seg = eng.segment(composing)
+                    seg.syllables + listOf(seg.partial).filter { it.isNotEmpty() }
+                }
             }
-            val segments = if (settings.lang == Lang.ZH) {
+            val segments = if (settings.lang == Lang.ZH &&
+                settings.keyboardMode == KeyboardMode.FULL
+            ) {
                 ComposingEdit.segments(composing, syllables)
             } else {
                 listOf(ComposingEdit.Segment(0, composing.length, composing))
             }
-            segments.forEachIndexed { index, seg ->
-                val selected = editSegment?.start == seg.start &&
-                    editSegment?.end == seg.end
+            syllables.forEachIndexed { index, syl ->
+                val seg = segments.getOrNull(index)
+                val selected = seg != null && editSegment?.start == seg.start &&
+                    editSegment?.end == seg.end && segments.size > 1
                 val chip = TextView(this).apply {
-                    text = syllables.getOrNull(index) ?: seg.text
-                    textSize = 14f * settings.fontScale
-                    if (selected) setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(if (selected) Color.WHITE else skin().accent)
+                    text = syl
+                    textSize = Design.TEXT_PINYIN * settings.fontScale
+                    applyFont(medium = selected)
+                    setTextColor(
+                        if (selected) skin().accent else Design.textSecondary(skin())
+                    )
                     gravity = Gravity.CENTER
                     maxLines = 1
                     setSingleLine(true)
                     includeFontPadding = false
-                    setPadding(dp(5f), 0, dp(5f), 0)
+                    setPadding(dp(3f), 0, dp(3f), 0)
                     background = pressedBackground(
-                        if (selected) skin().accent else skin().bg, dp(8f).toFloat()
+                        if (selected) Design.accentSoft(skin()) else skin().bg,
+                        dp(Design.RADIUS_PILL).toFloat()
                     )
-                    isClickable = settings.lang == Lang.ZH
-                    contentDescription =
-                        "拼音段 ${syllables.getOrNull(index) ?: seg.text}，点选改拼音"
-                    setOnClickListener {
-                        feedback()
-                        editSegment = seg
-                        editFresh = true
-                        rebuildCandidates()
+                    isClickable = seg != null && segments.size > 1
+                    contentDescription = "拼音段 $syl，点选改拼音"
+                    if (seg != null && segments.size > 1) {
+                        setOnClickListener {
+                            feedback()
+                            editSegment = seg
+                            editFresh = true
+                            rebuildCandidates()
+                        }
                     }
                 }
                 chips.addView(chip, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
-                ).apply { setMargins(dp(1f), dp(6f), dp(1f), dp(6f)) })
-                if (index < segments.size - 1) {
+                ))
+                if (index < syllables.size - 1) {
                     chips.addView(TextView(this).apply {
                         text = "'"
-                        textSize = 14f * settings.fontScale
-                        setTextColor(skin().toolbarText)
+                        textSize = Design.TEXT_PINYIN * settings.fontScale
+                        applyFont()
+                        setTextColor(Design.textTertiary(skin()))
                         gravity = Gravity.CENTER
                     }, LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -597,25 +650,48 @@ class ShuxieImeService : InputMethodService() {
                     ))
                 }
             }
-            row.addView(chips, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+            val chipScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            }
+            pinyinRow.addView(chipScroll, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
             ))
+        } else {
+            pinyinRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         }
+        pinyinRow.addView(closeKeyboardButton(), LinearLayout.LayoutParams(
+            dp(Design.BAR_ICON_BUTTON_DP), ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        // ---- 下行：候选横滑 + 展开图标 ----
+        val candidateRowInner = barRow(Design.BAR_CANDIDATE_ROW_DP)
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
-        val inner = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        candidates.take(60).forEachIndexed { index, cand ->
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        candidates.take(80).forEachIndexed { index, cand ->
             val tv = TextView(this).apply {
                 text = cand.word
-                textSize = (if (index == 0) 19f else 17f) * settings.fontScale
-                // 首选整词/整句高亮成胶囊，一眼能看到空格会选什么
-                setTextColor(if (index == 0) Color.WHITE else skin().candidateText)
-                if (index == 0) setTypeface(typeface, Typeface.BOLD)
+                textSize = (if (index == 0) {
+                    Design.TEXT_CANDIDATE_FIRST
+                } else {
+                    Design.TEXT_CANDIDATE
+                }) * settings.fontScale
+                // 首选克制强调：强调色文字 + 浅色底 + 中等字重
+                applyFont(medium = index == 0)
+                setTextColor(if (index == 0) skin().accent else skin().candidateText)
                 gravity = Gravity.CENTER
-                setPadding(dp(14f), 0, dp(14f), 0)
+                maxLines = 1
+                setSingleLine(true)
+                includeFontPadding = false
+                setPadding(dp(Design.CANDIDATE_PAD_H), 0, dp(Design.CANDIDATE_PAD_H), 0)
                 background = pressedBackground(
-                    if (index == 0) skin().accent else skin().bg, dp(12f).toFloat()
+                    if (index == 0) Design.accentSoft(skin()) else skin().bg,
+                    dp(Design.RADIUS_PILL).toFloat()
                 )
                 isClickable = true
                 contentDescription = "候选 ${cand.word}"
@@ -623,34 +699,24 @@ class ShuxieImeService : InputMethodService() {
                 setOnLongClickListener { candidateMenu(cand); true }
             }
             inner.addView(tv, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
-            ).apply { setMargins(dp(2f), dp(5f), dp(2f), dp(5f)) })
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
+            ).apply { setMargins(dp(1f), 0, dp(1f), 0) })
         }
         scroll.addView(inner)
-        row.addView(scroll, LinearLayout.LayoutParams(
+        candidateRowInner.addView(scroll, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
         ))
-        // 候选展开：文字胶囊，与右上角关闭键盘 ⌄ 明确区分、互不误触
-        val expand = TextView(this).apply {
-            text = bar.expandLabel ?: "展开∨"
-            textSize = 14f * settings.fontScale
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(skin().funcKeyText)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            setPadding(dp(10f), 0, dp(10f), 0)
-            background = pressedBackground(skin().funcKeyBg, dp(12f).toFloat())
-            isClickable = true
-            contentDescription =
-                if (panel == Panel.CANDIDATES) "收起候选" else "展开全部候选"
-            setOnClickListener { feedback(); togglePanel(Panel.CANDIDATES) }
-        }
-        row.addView(expand, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
-        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
-        row.addView(closeKeyboardButton(), LinearLayout.LayoutParams(
-            dp(48f), ViewGroup.LayoutParams.MATCH_PARENT
-        ).apply { setMargins(dp(3f), dp(4f), dp(3f), dp(4f)) })
+        val expanded = panel == Panel.CANDIDATES
+        candidateRowInner.addView(
+            iconButton(
+                if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand,
+                if (expanded) "收起候选" else "展开全部候选",
+                Design.textSecondary(skin())
+            ) { feedback(); togglePanel(Panel.CANDIDATES) },
+            LinearLayout.LayoutParams(
+                dp(Design.BAR_ICON_BUTTON_DP), ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
     }
 
     private fun candidateMenu(cand: Candidate) {
@@ -672,24 +738,20 @@ class ShuxieImeService : InputMethodService() {
     private fun displayComposing(): String = when (settings.lang) {
         Lang.ZH -> {
             if (settings.keyboardMode == KeyboardMode.NINE) {
-                // 九键组字显示首选候选的拼音（如 ni'hao），而不是原始数字串；
-                // 无候选时才显示数字串，提醒用户正在组字。
-                val top = candidates.firstOrNull()
-                if (top == null || top.pinyin.isEmpty()) composing
-                else {
-                    val py = engine?.displaySyllables(top.pinyin, top)
-                        ?.joinToString("'") ?: top.pinyin
-                    val rest = composing.drop(
-                        top.consumed.coerceIn(0, composing.length)
-                    )
-                    if (rest.isEmpty()) py else "$py $rest"
-                }
+                // 打什么显示什么：已锁定音节 + 未锁定数字串，
+                // 不拿首选候选读音冒充用户已输入的拼音（预测只进候选）。
+                val rest = T9Filter.remainingDigits(composing, lockedSyllables)
+                (lockedSyllables + listOf(rest).filter { it.isNotEmpty() })
+                    .joinToString("'")
             } else if (composing.contains('\'')) {
-                // 分词隔断原样显示：xi'an
                 composing
-            } else engine?.displaySyllables(
-                composing, candidates.firstOrNull()
-            )?.joinToString("'") ?: composing
+            } else {
+                // 只按输入本身切分加分隔符，不改字母、不补全
+                val seg = engine?.segment(composing)
+                if (seg == null) composing
+                else (seg.syllables + listOf(seg.partial).filter { it.isNotEmpty() })
+                    .joinToString("'")
+            }
         }
         Lang.JA -> Kana.convert(composing).let { it.kana + it.rest }
         Lang.KO -> hangulState.display()
@@ -1045,24 +1107,34 @@ dp(KeyboardGeometry.keyHeightDp(rows, settings.keyHeightScale))
 private fun keyView(key: Key, rows: Int = 1): TextView {
 val s = skin()
 val bg = pressedBackground(
-if (key.func) s.funcKeyBg else s.keyBg, dp(KeyboardGeometry.KEY_CORNER_DP).toFloat()
+if (key.func) s.funcKeyBg else s.keyBg,
+dp(Design.RADIUS_KEY).toFloat(), stroke = true
 )
 return TextView(this).apply {
 if (key.sub.isNotEmpty()) {
 val full = key.sub + "\n" + key.label
 text = SpannableString(full).apply {
-setSpan(RelativeSizeSpan(0.55f), 0, key.sub.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+setSpan(RelativeSizeSpan(0.52f), 0, key.sub.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+setSpan(
+ForegroundColorSpan(Design.textTertiary(s)), 0, key.sub.length,
+Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+)
 }
-setLineSpacing(0f, 0.95f)
+setLineSpacing(dp(1f).toFloat(), 1.0f)
 } else {
 text = key.label
 }
+// 字号层级走设计令牌；功能键中等字重，字母/汉字键常规字重
+applyFont(medium = key.func)
 textSize = (when {
-key.sub.isNotEmpty() -> 17f
-key.label.length == 1 -> 20f
-key.label.length == 2 -> 16f
-else -> 15f
+key.sub.isNotEmpty() -> Design.TEXT_KEY_SUB_MAIN
+key.label.length == 1 -> Design.TEXT_KEY_SINGLE
+key.label.length == 2 -> Design.TEXT_KEY_DOUBLE
+else -> Design.TEXT_KEY_MULTI
 }) * settings.fontScale
+if (key.label.length in 3..4 && key.label.all { it in 'A'..'Z' }) {
+letterSpacing = 0.06f
+}
 setTextColor(if (key.func) s.funcKeyText else s.keyText)
 gravity = Gravity.CENTER
 maxLines = if (key.sub.isNotEmpty()) 2 else 1
@@ -1087,7 +1159,7 @@ startDeleteRepeat()
 true
 }
 }
-val isSpace = key.desc.startsWith("空格") || key.label.startsWith("空格") || key.label.startsWith("␣")
+val isSpace = key.desc.startsWith("空格")
 var startX = 0f
 var moved = 0
 setOnTouchListener { view, event ->
@@ -1127,15 +1199,16 @@ val s = skin()
 val bubbleHeight = dp(56f)
 val content = TextView(this).apply {
 this.text = text
-textSize = if (text.length <= 1) 28f else 22f
-setTypeface(typeface, Typeface.BOLD)
+textSize = if (text.length <= 1) 28f else 21f
+applyFont(medium = true)
+letterSpacing = if (text.length > 1) 0.06f else 0f
 setTextColor(s.keyText)
 gravity = Gravity.CENTER
 includeFontPadding = false
 background = GradientDrawable().apply {
-cornerRadius = dp(12f).toFloat()
+cornerRadius = dp(Design.RADIUS_BUBBLE).toFloat()
 setColor(s.keyBg)
-setStroke(dp(1f), s.accent)
+setStroke(dp(1f), Design.hairline(s))
 }
 }
 val width = if (anchor.width > 0) anchor.width else dp(56f)
@@ -1348,7 +1421,7 @@ longAction = { panel = Panel.LANG; rebuildKeyboard() }
 ) { toggleLang() }
 keys += Key(punct[0].first, weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[2], func = true) { onPunctuation(punct[0].second)}
 keys += Key(
-if (settings.lang == Lang.ZH) "空格 🎤" else "␣ 🎤",
+"空格", sub = "长按语音",
 weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[3],
 desc = "空格，点按选词，长按语音输入，滑动移光标",
 longAction = { startVoice() }
@@ -1437,7 +1510,7 @@ columnKey(col2, nineKey('2', "ABC"))
 columnKey(col2, nineKey('5', "JKL"))
 columnKey(col2, nineKey('8', "TUV"))
 columnKey(col2, Key(
-"␣🎤", sub = "0", desc = "空格，点按选词，长按语音输入，滑动移光标",
+"空格", sub = "0 · 长按语音", desc = "空格，点按选词，长按语音输入，滑动移光标",
 longAction = { startVoice() }
 ) { onSpace() })
 
@@ -1474,7 +1547,11 @@ if (composing.isEmpty()) {
 val full = "1\n@/."
 
 view.text = SpannableString(full).apply {
-setSpan(RelativeSizeSpan(0.55f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+setSpan(RelativeSizeSpan(0.52f), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+setSpan(
+ForegroundColorSpan(Design.textTertiary(skin())), 0, 1,
+Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+)
 }
 view.contentDescription = "1 @/."
 } else {
@@ -1490,53 +1567,90 @@ view.contentDescription = "分词，插入拼音隔断"
  */
 private fun rebuildNineLeftColumn(container: LinearLayout) {
 container.removeAllViews()
-fun item(label: String, highlighted: Boolean, desc: String, action: () -> Unit) {
-val tv = TextView(this).apply {
+fun item(label: String, highlighted: Boolean, desc: String, action: () -> Unit): TextView =
+TextView(this).apply {
 text = label
-textSize = 16f * settings.fontScale
-if (highlighted) setTypeface(typeface, Typeface.BOLD)
-setTextColor(if (highlighted) Color.WHITE else skin().funcKeyText)
+// 音节按长度给字号：zhang/chuang 不截断、不挤满列宽；标点保持 16
+textSize = (if (label.all { it in 'a'..'z' }) {
+Design.syllableTextSize(label)
+} else {
+16f
+}) * settings.fontScale
+applyFont(medium = highlighted)
+// 选中态克制：强调色字 + 浅色底，不整块饱和绿
+setTextColor(if (highlighted) skin().accent else skin().funcKeyText)
 gravity = Gravity.CENTER
+maxLines = 1
+setSingleLine(true)
 includeFontPadding = false
+setPadding(dp(1f), 0, dp(1f), 0)
 background = pressedBackground(
-if (highlighted) skin().accent else skin().funcKeyBg,
-dp(KeyboardGeometry.KEY_CORNER_DP).toFloat()
+if (highlighted) Design.accentSoft(skin()) else skin().funcKeyBg,
+dp(Design.RADIUS_KEY).toFloat(), stroke = true
 )
 isClickable = true
 contentDescription = desc
 setOnClickListener { action() }
 }
-container.addView(tv, LinearLayout.LayoutParams(
-ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) })
-}
 val eng = engine
 if (composing.isEmpty() || eng == null) {
+// 无组字：标点竖排四等分，行为不变
 listOf("，", "。", "？", "！").forEach { punct ->
-item(punct, false, "标点 $punct") { onPunctuation(punct) }
+container.addView(
+item(punct, false, "标点 $punct") { onPunctuation(punct) },
+LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+)
 }
 return
 }
+// 组字：全部匹配音节可上下滚动到达（不固定 4 个、不图省事截断），
+// 每项高度为列高的四分之一，滚动与点选不冲突，选中态保持并滚到可见。
 val options = eng.t9SyllableOptions(composing, lockedSyllables)
-// 当前音节：首选候选拼音切分后、锁定段之后的那个音节
 val topSyllables = candidates.firstOrNull()?.pinyin
 ?.let { eng.segment(it).syllables } ?: emptyList()
 val current = topSyllables.getOrNull(lockedSyllables.size)
 ?: lockedSyllables.lastOrNull()
+val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+val itemHeight = (keyHeight(3) + dp(KeyboardGeometry.GAP_DP)) / 4
+var selectedIndex = -1
+var index = 0
 if (lockedSyllables.isNotEmpty()) {
+inner.addView(
 item("全部", false, "全部音节，解除锁定") {
 feedback()
 lockedSyllables = emptyList()
 updateComposing()
+},
+LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, itemHeight
+).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+)
+index++
 }
-}
-options.take(if (lockedSyllables.isNotEmpty()) 3 else 4).forEach { syl ->
+for (syl in options) {
 val selected = syl == current || syl == lockedSyllables.lastOrNull()
+if (selected && selectedIndex < 0) selectedIndex = index
+inner.addView(
 item(syl, selected, "音节 $syl，点选锁定") {
 feedback()
 lockedSyllables = T9Filter.toggleLock(lockedSyllables, syl)
 updateComposing()
+},
+LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, itemHeight
+).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+)
+index++
 }
+scroll.addView(inner)
+container.addView(scroll, LinearLayout.LayoutParams(
+ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+))
+if (selectedIndex > 3) {
+scroll.post { scroll.scrollTo(0, (selectedIndex - 3) * itemHeight) }
 }
 }
 
@@ -1573,11 +1687,12 @@ listOf("，", "。", "？", "！").forEach { punct ->
 leftInner.addView(TextView(this).apply {
 text = punct
 textSize = 16f * settings.fontScale
+applyFont(medium = true)
 setTextColor(skin().funcKeyText)
 gravity = Gravity.CENTER
 includeFontPadding = false
 background = pressedBackground(
-skin().funcKeyBg, dp(KeyboardGeometry.KEY_CORNER_DP).toFloat()
+skin().funcKeyBg, dp(Design.RADIUS_KEY).toFloat(), stroke = true
 )
 isClickable = true
 contentDescription = "标点 $punct"
@@ -1615,7 +1730,7 @@ columnKey(col3, digitKey('3'))
 columnKey(col3, digitKey('6'))
 columnKey(col3, digitKey('9'))
 columnKey(col3, Key(
-"空格 🎤", func = true,
+"空格", sub = "长按语音", func = true,
 desc = "空格，长按语音输入",
 longAction = { startVoice() }
 ) { onSpace() })
@@ -1630,24 +1745,22 @@ area.addView(columns, matchWrap())
 }
 
 private fun buildSymbolKeys(area: LinearLayout) {
-val symbols = listOf(
-"，。？！、；：·…—～",
-"「」『』（）《》〈〉",
-"“”‘’@#￥%……&*+-=",
-"/\\|<>_~`^$€£¥"
-)
-for (rowStr in symbols) {
+// 统一 10 列网格（与全键几何一致）：每行严格 10 个、去重、按类排列，
+// 键帽宽高比正常、间距均匀；底行权重合计 10 与上方对齐。
+for (rowStr in Symbols.ROWS) {
 addRow(area, rowStr.map { ch ->
-Key(ch.toString(), func = true) { onPunctuation(ch.toString())}
+Key(ch.toString()) { onPunctuation(ch.toString())}
 })
 }
 addRow(area, listOf(
-Key("返回", weight = 1.5f, func = true) {
+Key("返回", weight = Symbols.BOTTOM_WEIGHTS[0], func = true) {
 feedback(); symbolsPage = false; rebuildKeyboard()
 },
-Key("空格", weight = 4f) { onSpace()},
-Key("⌫", weight = 1.5f, func = true) { onDelete()},
-Key("↵", weight = 1.5f, func = true) { onEnter()}
+Key("空格", sub = "长按语音", weight = Symbols.BOTTOM_WEIGHTS[1],
+desc = "空格，长按语音输入",
+longAction = { startVoice() }) { onSpace()},
+Key("⌫", weight = Symbols.BOTTOM_WEIGHTS[2], func = true, desc = "删除") { onDelete()},
+Key("↵", weight = Symbols.BOTTOM_WEIGHTS[3], func = true, desc = "回车") { onEnter()}
 ))
 }
 
@@ -1657,18 +1770,19 @@ private fun panelTitle(area: LinearLayout, title: String) {
 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
 val tv = TextView(this).apply {
 text = title
-textSize = 15f * settings.fontScale
-setTypeface(typeface, Typeface.BOLD)
+textSize = Design.TEXT_PANEL_TITLE * settings.fontScale
+applyFont(medium = true)
 setTextColor(skin().candidateText)
-setPadding(dp(14f), dp(10f), dp(14f), dp(6f))
+setPadding(dp(14f), dp(12f), dp(14f), dp(8f))
 }
 row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 val back = TextView(this).apply {
-text = if (panel == Panel.CANDIDATES) "∧ 收起" else "返回键盘"
-textSize = 14f * settings.fontScale
+text = if (panel == Panel.CANDIDATES) "收起" else "返回键盘"
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = true)
 setTextColor(skin().accent)
 gravity = Gravity.CENTER
-setPadding(dp(14f), dp(10f), dp(14f), dp(6f))
+setPadding(dp(14f), dp(12f), dp(14f), dp(8f))
 isClickable = true
 setOnClickListener { panel = Panel.NONE; rebuildKeyboard(); rebuildCandidates()}
 }
@@ -1691,11 +1805,12 @@ val btn = TextView(this).apply {
 text = label
 // 图标+文字两行（工具箱）或单行短标签；绝不竖排断行挤成一团
 textSize = (when {
-label.contains("\n") -> 13f
-label.length > 6 -> 13f
-label.length > 4 -> 14f
-else -> 15f
+label.contains("\n") -> Design.TEXT_PANEL_SMALL
+label.length > 6 -> Design.TEXT_PANEL_SMALL
+label.length > 4 -> Design.TEXT_TAB
+else -> Design.TEXT_PANEL_ITEM
 }) * settings.fontScale
+applyFont()
 setTextColor(skin().keyText)
 gravity = Gravity.CENTER
 maxLines = 2
@@ -1703,7 +1818,7 @@ setSingleLine(false)
 ellipsize = android.text.TextUtils.TruncateAt.END
 includeFontPadding = false
 setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
-background = pressedBackground(skin().keyBg, dp(10f).toFloat())
+background = pressedBackground(skin().keyBg, dp(Design.RADIUS_CARD).toFloat(), stroke = true)
 isClickable = true
 contentDescription = label
 setOnClickListener { feedback(); action()}
@@ -1758,10 +1873,11 @@ store.saveSettings(settings); rebuildAll()
 "帮助与反馈" to ("帮助与反馈" to { openMain()}),
 "更多设置" to ("更多设置" to { panel = Panel.MORE; rebuildKeyboard()})
 )
+// 图标统一线条/几何字形，不用彩色 emoji
 val icons = mapOf(
-"键盘调节" to "⌨️", "抬高" to "⬆️", "按键反馈" to "🔔", "单手" to "🤚",
-"夜间" to "🌙", "繁体" to "繁", "皮肤" to "🎨", "定制工具栏" to "🧰",
-"帮助与反馈" to "💡", "更多设置" to "⚙️"
+"键盘调节" to "⌨", "抬高" to "↑", "按键反馈" to "♪", "单手" to "◐",
+"夜间" to "☾", "繁体" to "繁", "皮肤" to "◑", "定制工具栏" to "☰",
+"帮助与反馈" to "?", "更多设置" to "⚙"
 )
 val items = DropdownLogic.TOOLBOX_LABELS.mapNotNull { label ->
 actions[label]?.let { (text, action) ->
@@ -1875,7 +1991,7 @@ val icons = mapOf(
 KeyboardChoice.PINYIN_NINE to "▦",
 KeyboardChoice.PINYIN_FULL to "⌨",
 KeyboardChoice.ENGLISH_FULL to "EN",
-KeyboardChoice.MULTILINGUAL to "🌐",
+KeyboardChoice.MULTILINGUAL to "◎",
 KeyboardChoice.HANDWRITING_HALF to "✍",
 KeyboardChoice.HANDWRITING_FULL to "✎",
 KeyboardChoice.STROKE to "丶",
@@ -1894,20 +2010,21 @@ val label = if (choice.implemented) {
 }
 val btn = TextView(this).apply {
 text = label
-textSize = 15f * settings.fontScale
-setLineSpacing(0f, 1.15f)
-if (selected) setTypeface(typeface, Typeface.BOLD)
+textSize = Design.TEXT_PANEL_ITEM * settings.fontScale
+setLineSpacing(dp(2f).toFloat(), 1.1f)
+applyFont(medium = selected)
 setTextColor(
 when {
-selected -> Color.WHITE
+selected -> skin().accent
 choice.implemented -> skin().keyText
-else -> skin().toolbarText
+else -> Design.textTertiary(skin())
 }
 )
 gravity = Gravity.CENTER
 includeFontPadding = false
 background = pressedBackground(
-if (selected) skin().accent else skin().keyBg, dp(12f).toFloat()
+if (selected) Design.accentSoft(skin()) else skin().keyBg,
+dp(Design.RADIUS_CARD).toFloat(), stroke = true
 )
 isClickable = true
 contentDescription = choice.label +
@@ -1958,21 +2075,23 @@ panelTitle(area, "语言与键盘")
 fun sectionLabel(text: String) {
 area.addView(TextView(this).apply {
 this.text = text
-textSize = 14f * settings.fontScale
-setTextColor(skin().toolbarText)
-setPadding(dp(14f), dp(6f), dp(14f), dp(1f))
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont()
+setTextColor(Design.textSecondary(skin()))
+setPadding(dp(14f), dp(8f), dp(14f), dp(2f))
 }, matchWrap())
 }
 fun bigButton(label: String, selected: Boolean, action: () -> Unit): TextView =
 TextView(this).apply {
 text = if (selected) "✓ $label" else label
-textSize = 18f * settings.fontScale
-if (selected) setTypeface(typeface, Typeface.BOLD)
-setTextColor(if (selected) Color.WHITE else skin().keyText)
+textSize = 17f * settings.fontScale
+applyFont(medium = selected)
+setTextColor(if (selected) skin().accent else skin().keyText)
 gravity = Gravity.CENTER
 includeFontPadding = false
 background = pressedBackground(
-if (selected) skin().accent else skin().keyBg, dp(12f).toFloat()
+if (selected) Design.accentSoft(skin()) else skin().keyBg,
+dp(Design.RADIUS_CARD).toFloat(), stroke = true
 )
 isClickable = true
 contentDescription = label + if (selected) "，当前" else ""
@@ -2005,9 +2124,11 @@ settings.keyboardMode == mode
 })
 area.addView(TextView(this).apply {
 text = "小提示：点按键盘上的中/英键，一下在中文和上次外语间切换；长按打开本面板。"
-textSize = 14f * settings.fontScale
-setTextColor(skin().toolbarText)
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont()
+setTextColor(Design.textSecondary(skin()))
 setPadding(dp(14f), dp(8f), dp(14f), dp(10f))
+setLineSpacing(0f, 1.25f)
 }, matchWrap())
 }
 
@@ -2019,13 +2140,14 @@ for (cat in listOf("全部", "网址", "电话", "邮箱", "地址")) {
 val selected = cat == clipCategory
 tabRow.addView(TextView(this).apply {
 text = cat
-textSize = 14f * settings.fontScale
-if (selected) setTypeface(typeface, Typeface.BOLD)
-setTextColor(if (selected) Color.WHITE else skin().toolbarText)
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = selected)
+setTextColor(if (selected) skin().accent else Design.textSecondary(skin()))
 gravity = Gravity.CENTER
 includeFontPadding = false
 background = pressedBackground(
-if (selected) skin().accent else skin().funcKeyBg, dp(14f).toFloat()
+if (selected) Design.accentSoft(skin()) else skin().funcKeyBg,
+dp(Design.RADIUS_PILL).toFloat()
 )
 isClickable = true
 contentDescription = "剪贴板分类 $cat"
@@ -2035,8 +2157,9 @@ setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
 })
 }
 tabRow.addView(TextView(this).apply {
-text = "✏️ 编辑"
-textSize = 14f * settings.fontScale
+text = "编辑"
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = true)
 setTextColor(skin().accent)
 gravity = Gravity.CENTER
 includeFontPadding = false
@@ -2054,9 +2177,10 @@ longPress: ((String) -> Unit)? = null): LinearLayout {
 val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL}
 col.addView(TextView(this).apply {
 text = title
-textSize = 14f * settings.fontScale
-setTextColor(skin().toolbarText)
-setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = true)
+setTextColor(Design.textSecondary(skin()))
+setPadding(dp(12f), dp(6f), dp(12f), dp(4f))
 })
 val scroll = ScrollView(this)
 val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL}
@@ -2071,14 +2195,16 @@ setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
 rows.forEach { (label, action) ->
 inner.addView(TextView(this).apply {
 text = label
-textSize = 15f * settings.fontScale
+textSize = Design.TEXT_PANEL_ITEM * settings.fontScale
+applyFont()
 setTextColor(skin().keyText)
 maxLines = 2
 ellipsize = android.text.TextUtils.TruncateAt.END
 setPadding(dp(12f), dp(11f), dp(12f), dp(11f))
 background = GradientDrawable().apply {
-cornerRadius = dp(8f).toFloat()
+cornerRadius = dp(Design.RADIUS_CARD).toFloat()
 setColor(skin().keyBg)
+setStroke(dp(1f), Design.hairline(skin()))
 }
 isClickable = true
 contentDescription = label
@@ -2120,7 +2246,7 @@ clip.text.all { it.isDigit() || it in "+-() " }
 else -> true
 }
 }.map { clip ->
-(if (clip.pinned) "📌 " else "") + clip.text to {
+(if (clip.pinned) "固定 · " else "") + clip.text to {
 commitComposingRaw()
 commitText(clip.text)
 panel = Panel.NONE
@@ -2133,7 +2259,7 @@ LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
 )
 columns.addView(
 column("剪贴板（长按固定/删除）", clipRows) { label ->
-val text = label.removePrefix("📌 ")
+val text = label.removePrefix("固定 · ")
 android.app.AlertDialog.Builder(this)
 .setTitle(text.take(30))
 .setItems(arrayOf("固定/取消固定", "删除")) { _, which ->
@@ -2166,14 +2292,15 @@ for (cat in categories) {
 val selected = cat.label == emojiCategory
 tabRow.addView(TextView(this).apply {
 text = cat.label
-textSize = 14f * settings.fontScale
-if (selected) setTypeface(typeface, Typeface.BOLD)
-setTextColor(if (selected) Color.WHITE else skin().toolbarText)
+textSize = Design.TEXT_TAB * settings.fontScale
+applyFont(medium = selected)
+setTextColor(if (selected) skin().accent else Design.textSecondary(skin()))
 gravity = Gravity.CENTER
 includeFontPadding = false
 setPadding(dp(14f), 0, dp(14f), 0)
 background = pressedBackground(
-if (selected) skin().accent else skin().funcKeyBg, dp(14f).toFloat()
+if (selected) Design.accentSoft(skin()) else skin().funcKeyBg,
+dp(Design.RADIUS_PILL).toFloat()
 )
 isClickable = true
 contentDescription = "表情分类 ${cat.label}"
@@ -2207,8 +2334,7 @@ heightDp = 48f
 
 private fun buildSymbolsPanel(area: LinearLayout) {
 panelTitle(area, "符号")
-val symbols = "，。？！、；：「」『』（）《》“”‘’@#￥%…—～·+-=*/\\|<>_^$€£¥§©®™°℃℉㎡㎏"
-val items = symbols.map { ch ->
+val items = Symbols.PANEL_ALL.map { ch ->
 ch.toString() to { onPunctuation(ch.toString())}
 }
 gridButtons(area, items, columns = 8, heightDp = 48f)
@@ -2219,7 +2345,7 @@ gridButtons(area, items, columns = 8, heightDp = 48f)
 
 /**
  * 语音输入：系统 SpeechRecognizer，优先离线（EXTRA_PREFER_OFFLINE），
- * 中文优先、跟随当前语言。入口：长按空格（主）、工具栏 🎤（第二）。
+ * 中文优先、跟随当前语言。入口：长按空格（主）、工具栏语音图标（第二）。
  * 权限只在触发语音时检查；没权限跳主界面申请，不崩溃。
  */
 private fun startVoice() {
@@ -2364,9 +2490,10 @@ val elapsed = ((System.currentTimeMillis() - voiceStartedAt) / 1000)
 .coerceAtLeast(0)
 val dots = "●".repeat(((elapsed % 3) + 1).toInt())
 val status = TextView(this).apply {
-text = "🎤 $voiceStatus $dots"
+text = "$voiceStatus $dots"
 textSize = 16f * settings.fontScale
-setTextColor(skin().candidateText)
+applyFont(medium = true)
+setTextColor(skin().accent)
 gravity = Gravity.CENTER
 setPadding(dp(16f), dp(18f), dp(16f), dp(6f))
 }
@@ -2374,8 +2501,9 @@ area.addView(status, matchWrap())
 val partial = TextView(this).apply {
 text = voicePartial.ifBlank { "（识别文字会出现在这里）" }
 textSize = 18f * settings.fontScale
+applyFont()
 setTextColor(
-if (voicePartial.isBlank()) skin().toolbarText else skin().accent
+if (voicePartial.isBlank()) Design.textTertiary(skin()) else skin().candidateText
 )
 gravity = Gravity.CENTER
 setPadding(dp(16f), dp(6f), dp(16f), dp(18f))
@@ -2392,17 +2520,21 @@ private fun buildCandidatesPanel(area: LinearLayout) {
 panelTitle(area, "全部候选（长按置顶/降权/删词）")
 val scroll = ScrollView(this)
 val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL}
-candidates.chunked(5).forEach { chunk ->
+candidates.chunked(5).forEachIndexed { rowIndex, chunk ->
 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL}
-chunk.forEach { cand ->
+chunk.forEachIndexed { colIndex, cand ->
+val isFirst = rowIndex == 0 && colIndex == 0
 row.addView(TextView(this).apply {
 text = cand.word
-textSize = 17f * settings.fontScale
-setTextColor(skin().candidateText)
+textSize = Design.TEXT_CANDIDATE * settings.fontScale
+applyFont(medium = isFirst)
+setTextColor(if (isFirst) skin().accent else skin().candidateText)
 gravity = Gravity.CENTER
+includeFontPadding = false
 background = GradientDrawable().apply {
-cornerRadius = dp(8f).toFloat()
-setColor(skin().keyBg)
+cornerRadius = dp(Design.RADIUS_CARD).toFloat()
+setColor(if (isFirst) Design.accentSoft(skin()) else skin().keyBg)
+setStroke(dp(1f), Design.hairline(skin()))
 }
 isClickable = true
 contentDescription = "候选 ${cand.word}"

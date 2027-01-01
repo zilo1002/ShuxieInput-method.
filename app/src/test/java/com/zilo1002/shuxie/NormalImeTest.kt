@@ -70,7 +70,7 @@ class NormalImeTest {
         // 打 64：左列应给出 mi/ni/m/n 这类可点选音节（完整音节在前）
         val options = engine.t9SyllableOptions("64")
         assertTrue(options.containsAll(listOf("mi", "ni", "m", "n")))
-        assertTrue(options.size <= 4)
+        // 全部匹配音节返回、左列滚动到达，不再截断 4 个
         assertTrue(options.indexOf("ni") < options.indexOf("n"))
     }
 

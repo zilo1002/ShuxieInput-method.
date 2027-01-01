@@ -1,8 +1,6 @@
 package com.zilo1002.shuxie.ime
 
-import android.graphics.Color
-
-/** 皮肤配色。 */
+/** 皮肤配色（ARGB 数值，不依赖 Android Color，可单元测试）。 */
 data class Skin(
     val name: String,
     val bg: Int,
@@ -19,34 +17,34 @@ object Skins {
     val ALL: List<Skin> = listOf(
         Skin(
             // 默认皮肤「宣纸」：暖纸底 + 纯白键 + 浅驼功能键 + 深绿强调，克制耐看
-            "宣纸", Color.parseColor("#F1EBE0"), Color.parseColor("#FFFFFF"),
-            Color.parseColor("#2B2620"), Color.parseColor("#E3D9C7"),
-            Color.parseColor("#4A4234"), Color.parseColor("#2E5E4E"),
-            Color.parseColor("#2B2620"), Color.parseColor("#6B6152")
+            "宣纸", 0xFFEAE2D3.toInt(), 0xFFFFFFFF.toInt(),
+            0xFF2B2620.toInt(), 0xFFDCD0B8.toInt(),
+            0xFF4A4234.toInt(), 0xFF2E5E4E.toInt(),
+            0xFF2B2620.toInt(), 0xFF6B6152.toInt()
         ),
         Skin(
-            "青瓷", Color.parseColor("#DCE8E2"), Color.parseColor("#F7FBF8"),
-            Color.parseColor("#22332C"), Color.parseColor("#B9CFC2"),
-            Color.parseColor("#2E4A3E"), Color.parseColor("#2E5E4E"),
-            Color.parseColor("#22332C"), Color.parseColor("#3E5A4E")
+            "青瓷", 0xFFDCE8E2.toInt(), 0xFFF7FBF8.toInt(),
+            0xFF22332C.toInt(), 0xFFB9CFC2.toInt(),
+            0xFF2E4A3E.toInt(), 0xFF2E5E4E.toInt(),
+            0xFF22332C.toInt(), 0xFF3E5A4E.toInt()
         ),
         Skin(
-            "黛蓝", Color.parseColor("#D9DEE8"), Color.parseColor("#F5F7FB"),
-            Color.parseColor("#232A38"), Color.parseColor("#B4BED2"),
-            Color.parseColor("#33415C"), Color.parseColor("#3A5A8C"),
-            Color.parseColor("#232A38"), Color.parseColor("#45536E")
+            "黛蓝", 0xFFD9DEE8.toInt(), 0xFFF5F7FB.toInt(),
+            0xFF232A38.toInt(), 0xFFB4BED2.toInt(),
+            0xFF33415C.toInt(), 0xFF3A5A8C.toInt(),
+            0xFF232A38.toInt(), 0xFF45536E.toInt()
         ),
         Skin(
-            "樱粉", Color.parseColor("#F3E1E4"), Color.parseColor("#FFF8F9"),
-            Color.parseColor("#3A2A2E"), Color.parseColor("#E3C3CA"),
-            Color.parseColor("#6E4450"), Color.parseColor("#B05A70"),
-            Color.parseColor("#3A2A2E"), Color.parseColor("#7A5560")
+            "樱粉", 0xFFF3E1E4.toInt(), 0xFFFFF8F9.toInt(),
+            0xFF3A2A2E.toInt(), 0xFFE3C3CA.toInt(),
+            0xFF6E4450.toInt(), 0xFFB05A70.toInt(),
+            0xFF3A2A2E.toInt(), 0xFF7A5560.toInt()
         ),
         Skin(
-            "墨黑", Color.parseColor("#1C1C1E"), Color.parseColor("#2C2C2E"),
-            Color.parseColor("#F2F2F7"), Color.parseColor("#3A3A3C"),
-            Color.parseColor("#D8D8DE"), Color.parseColor("#7FB69E"),
-            Color.parseColor("#F2F2F7"), Color.parseColor("#AEAEB2")
+            "墨黑", 0xFF141416.toInt(), 0xFF2E2E33.toInt(),
+            0xFFF2F2F7.toInt(), 0xFF3D3D44.toInt(),
+            0xFFD8D8DE.toInt(), 0xFF8FC7AC.toInt(),
+            0xFFF2F2F7.toInt(), 0xFFAEAEB2.toInt()
         )
     )
 
