@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.1 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.1.1 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.1 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.1.1 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -185,6 +185,15 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.1.9 的下一版是 0.1.2.0）。
+
+### [0.1.1.1] — 2027-01-01
+
+- 修复：九键打字只出数字、不出汉字候选。九键候选改为精确词 + 前缀补全 + 连拼切分，打字中途（如 nihao 打到 644）也有候选；组字区显示首选候选拼音而非数字串
+- 修复：点按九键数字键只进组合态，长按数字键才上屏数字本身；有组合无候选时空格不吞字
+- 修复：编辑器声明 NO_SUGGESTIONS/敏感框时不再停中文候选（只停英文联想与学习）
+- 说明：debug 测试构建，未经真机验证
+
 ### [0.1.1] — 2027-01-01
 
 - 修复：九键键盘按搜狗式 5 列布局重排（补 1 @/. 键、重输键、0 空格宽键、中/英键、符与 123、左列标点竖排跨 3 行、回车跨 2 行，数字小字在字母上方）
@@ -225,7 +234,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.1 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.1.1 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -273,7 +282,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.1 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.1.1 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -345,6 +354,15 @@ ShuxieInput-method./
 ```
 
 ## 📜 Version History
+
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.1.9 is 0.1.2.0).
+
+### [0.1.1.1] — 2027-01-01
+
+- Fixed: 9-key typing produced digits instead of Chinese candidates. 9-key candidates now combine exact words, prefix completions, and segmented concatenation, so candidates appear mid-typing (e.g. at 644 while typing nihao); the composing area shows the top candidate's pinyin instead of the digit string
+- Fixed: tapping a 9-key digit only enters composition; long-pressing a digit commits the digit itself; space no longer swallows an unmatched composition
+- Fixed: NO_SUGGESTIONS / sensitive fields no longer suppress Chinese candidates (only English suggestions and learning)
+- Note: debug test build, not yet verified on a real device
 
 ### [0.1.1] — 2027-01-01
 

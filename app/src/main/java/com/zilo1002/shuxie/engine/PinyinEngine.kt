@@ -213,22 +213,84 @@ class PinyinEngine(
         return out
     }
 
-    /** 九键候选：digits 为 2-9 数字串。 */
+    /**
+     * 九键候选：digits 为 2-9 数字串。
+     * 精确词 + 前缀补全（输入中途）+ 数字串连拼切分，三路一起给候选；
+     * 只查精确词会在打字中途（如 nihao 打到 644）候选为空，只剩数字组字。
+     */
     fun t9Candidates(digits: String, limit: Int = 60): List<Candidate> {
-        if (digits.isEmpty()) return emptyList()
+        if (digits.isEmpty() || digits.any { it !in '2'..'9' }) return emptyList()
         val pool = LinkedHashMap<String, Candidate>()
-        fun offer(e: LexEntry, bonus: Double) {
-            val adj = personal.adjust(e.word, e.pinyin) ?: return
-            val score = Lexicon.score(e.freq) + bonus + adj
-            val old = pool[e.word]
+        fun offer(word: String, consumed: Int, baseScore: Double, pinyin: String) {
+            if (word.isEmpty()) return
+            val adj = personal.adjust(word, pinyin) ?: return
+            val score = baseScore + adj
+            val old = pool[word]
             if (old == null || score > old.score) {
-                pool[e.word] = Candidate(e.word, digits.length, score, e.pinyin)
+                pool[word] = Candidate(word, consumed, score, pinyin)
             }
         }
-        for (e in lexicon.byT9(digits)) offer(e, 4.0)
-        // 前缀补全：更长的词，其九键码以 digits 开头——用补全近似：查首字母同键的常见词太宽，
-        // 这里只在精确命中不足时，按 digits 前缀扫描 byT9 的相邻键不现实，跳过。
+        // 1. 精确整词
+        for (e in lexicon.byT9(digits)) {
+            offer(e.word, digits.length, Lexicon.score(e.freq) + 6.0, e.pinyin)
+        }
+        // 2. 前缀补全：更长的词，九键码以 digits 开头；码越长罚分越多
+        for (e in lexicon.t9Completions(digits, 60)) {
+            val extra = Lexicon.t9Code(e.pinyin).length - digits.length
+            offer(e.word, digits.length, Lexicon.score(e.freq) + 2.5 - extra * 0.8, e.pinyin)
+        }
+        // 3. 连拼切分：数字串切成几段精确词，整句候选 + 首词候选
+        t9SentenceCandidates(digits).forEach {
+            offer(it.word, it.consumed, it.score, it.pinyin)
+        }
         return pool.values.sortedByDescending { it.score }.take(limit)
+    }
+
+    /** 九键连拼：DP 把数字串切成精确词段，返回整句候选与首词候选。 */
+    fun t9SentenceCandidates(digits: String): List<Candidate> {
+        val n = digits.length
+        if (n < 4) return emptyList()
+        val bestScore = DoubleArray(n + 1) { Double.NEGATIVE_INFINITY }
+        val bestWords = arrayOfNulls<List<Pair<String, String>>>(n + 1)
+        bestScore[0] = 0.0
+        bestWords[0] = emptyList()
+        for (i in 0 until n) {
+            val prev = bestWords[i] ?: continue
+            for (len in 2..minOf(16, n - i)) {
+                val hits = lexicon.byT9(digits.substring(i, i + len))
+                if (hits.isEmpty()) continue
+                val top = hits.first()
+                // 切分计分必须打折：多段常见字分数相加会虚高，
+                // 否则 xin+ni+huo 这类拼凑会压过「中国」这样的精确整词。
+                val s = bestScore[i] + Lexicon.score(top.freq) * 0.55 - 4.0
+                if (s > bestScore[i + len]) {
+                    bestScore[i + len] = s
+                    bestWords[i + len] = prev + (top.word to top.pinyin)
+                }
+            }
+        }
+        val out = ArrayList<Candidate>()
+        val full = bestWords[n]
+        if (full != null && full.size >= 2) {
+            out += Candidate(
+                full.joinToString("") { it.first }, n, bestScore[n] + 3.0,
+                full.joinToString("") { it.second }
+            )
+        }
+        // 首词候选：最长前缀段（选后剩余数字继续组字）
+        for (len in minOf(16, n - 1) downTo 2) {
+            val hits = lexicon.byT9(digits.substring(0, len))
+            if (hits.isNotEmpty()) {
+                val top = hits.first()
+                // 首词只消耗部分数字，排序必须低于整串精确词，
+                // 否则「你」会压过打完 64426 的「你好」。
+                out += Candidate(
+                    top.word, len, Lexicon.score(top.freq) * 0.8 - 2.0, top.pinyin
+                )
+                break
+            }
+        }
+        return out
     }
 
     /** 按模糊音规则生成变体拼音（最多 24 个）。 */
@@ -266,5 +328,31 @@ class PinyinEngine(
 
     companion object {
         fun logScore(freq: Int): Double = ln(freq.toDouble() + 1.0)
+    }
+}
+
+/**
+ * 九键按键状态规则（纯逻辑，可单元测试；IME 服务层按此执行）：
+ * 点按数字键进组合态出候选，绝不直接上屏数字；
+ * 长按数字键才上屏数字本身，并清空当前组合。
+ */
+object T9Input {
+    data class Result(val composing: String, val commit: String = "")
+
+    fun onDigit(composing: String, digit: Char): Result =
+        if (digit in '2'..'9') Result(composing + digit) else Result(composing)
+
+    fun onBackspace(composing: String): Result = Result(composing.dropLast(1))
+
+    fun onLongPressDigit(digit: Char): Result = Result("", digit.toString())
+
+    /** 空格：有候选选第一个；无候选且无组合时上屏空格；有组合无候选时不吞字、不上屏数字串。 */
+    fun onSpace(composing: String, candidates: List<Candidate>): Result = when {
+        candidates.isNotEmpty() && composing.isNotEmpty() -> {
+            val cand = candidates[0]
+            Result(composing.drop(cand.consumed.coerceIn(0, composing.length)), cand.word)
+        }
+        composing.isEmpty() -> Result("", " ")
+        else -> Result(composing)
     }
 }

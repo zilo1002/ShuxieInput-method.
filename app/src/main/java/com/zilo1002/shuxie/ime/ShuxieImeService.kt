@@ -41,6 +41,7 @@ import com.zilo1002.shuxie.engine.Kana
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.engine.PinyinEngine
 import com.zilo1002.shuxie.engine.S2T
+import com.zilo1002.shuxie.engine.T9Input
 import com.zilo1002.shuxie.engine.WordSuggester
 import kotlin.concurrent.thread
 import kotlin.math.abs
@@ -461,8 +462,23 @@ class ShuxieImeService : InputMethodService() {
 
     private fun displayComposing(): String = when (settings.lang) {
         Lang.ZH -> {
-            if (settings.keyboardMode == KeyboardMode.NINE) composing
-            else engine?.segment(composing)?.let {
+            if (settings.keyboardMode == KeyboardMode.NINE) {
+                // 九键组字显示首选候选的拼音（如 ni'hao），而不是原始数字串；
+                // 无候选时才显示数字串，提醒用户正在组字。
+                val top = candidates.firstOrNull()
+                if (top == null || top.pinyin.isEmpty()) composing
+                else {
+                    val seg = engine?.segment(top.pinyin)
+                    val py = seg?.let {
+                        (it.syllables + listOf(it.partial).filter { p -> p.isNotEmpty() })
+                            .joinToString("'")
+                    } ?: top.pinyin
+                    val rest = composing.drop(
+                        top.consumed.coerceIn(0, composing.length)
+                    )
+                    if (rest.isEmpty()) py else "$py $rest"
+                }
+            } else engine?.segment(composing)?.let {
                 (it.syllables + listOf(it.partial).filter { p -> p.isNotEmpty() })
                     .joinToString("'")
             } ?: composing
@@ -479,7 +495,12 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun computeCandidates(): List<Candidate> {
-        if (noSuggestions || numericMode) return emptyList()
+        if (numericMode) return emptyList()
+        // NO_SUGGESTIONS/敏感框只停英文类联想与学习；中文候选是组字转换本身，
+        // 不能停，否则九键/全键只剩拼音或数字组字、没有汉字可选。
+        if (noSuggestions && (settings.lang == Lang.EN || settings.lang == Lang.DE)) {
+            return emptyList()
+        }
         return when (settings.lang) {
             Lang.ZH -> {
                 val eng = engine ?: return emptyList()
@@ -510,6 +531,8 @@ class ShuxieImeService : InputMethodService() {
     private fun ic(): InputConnection? = currentInputConnection
 
     private fun updateComposing() {
+        // 先算候选再定组字显示：九键组字要显示首选候选的拼音，依赖最新候选。
+        candidates = computeCandidates()
         val text = displayComposing()
         if (text.isEmpty()) {
             ic()?.setComposingText("", 1)
@@ -517,7 +540,8 @@ class ShuxieImeService : InputMethodService() {
         } else {
             ic()?.setComposingText(text, 1)
         }
-        refreshCandidates()
+        rebuildCandidates()
+        if (panel == Panel.CANDIDATES) rebuildKeyboard()
     }
 
     private fun clearComposing(commit: Boolean) {
@@ -579,6 +603,9 @@ class ShuxieImeService : InputMethodService() {
         feedback()
         when {
             candidates.isNotEmpty() && composing.isNotEmpty() -> pickCandidate(candidates[0])
+            // 九键有组合无候选时空格不吞字、不把数字串上屏，等用户退格或重输
+            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE &&
+                composing.isNotEmpty() -> Unit
             hangulState.isEmpty.not() -> commitComposingRaw().also { commitText(" ") }
             else -> {
                 commitComposingRaw()
@@ -642,7 +669,8 @@ class ShuxieImeService : InputMethodService() {
             }
             settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE -> {
                 if (ch.isDigit()) {
-                    composing += ch
+                    // 点按数字键只进组合态出候选，绝不直接上屏数字
+                    composing = T9Input.onDigit(composing, ch).composing
                     updateComposing()
                 } else commitText(ch.toString())
             }
@@ -985,7 +1013,16 @@ view.layoutParams = lp
 grid.addView(view)
 }
 fun nineKey(digit: Char, letters: String) =
-Key(letters, sub = digit.toString(), desc = "$digit $letters") { onChar(digit) }
+Key(letters, sub = digit.toString(), desc = "$digit $letters",
+longAction = {
+feedback()
+val r = T9Input.onLongPressDigit(digit)
+composing = r.composing
+candidates = emptyList()
+ic()?.finishComposingText()
+if (r.commit.isNotEmpty()) commitText(r.commit)
+rebuildCandidates()
+}) { onChar(digit) }
 
 // 左列：标点竖排（， 。 ？ ！），跨 3 行
 val punctCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1012,7 +1049,7 @@ punctCol.layoutParams = LinearLayout.LayoutParams(0, keyHeight(3), 0.9f)
 cell(punctCol, 0, 0, rowSpan = 3, weight = 0.9f)
 
 cell(keyView(Key("@/.", sub = "1", desc = "1 @/.",
-longPress = listOf("@", "/", ".", "，", "。", "？", "！")) {
+longPress = listOf("1", "@", "/", ".", "，", "。", "？", "！")) {
 onPunctuation("@")
 }), 0, 1)
 cell(keyView(nineKey('2', "ABC")), 0, 2)

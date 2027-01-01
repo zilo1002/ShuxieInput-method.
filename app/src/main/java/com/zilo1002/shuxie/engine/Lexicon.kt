@@ -21,6 +21,7 @@ class Lexicon private constructor(
     private val sortedPinyins: List<String>
     private val byInitials: Map<String, List<LexEntry>>
     private val byT9: Map<String, List<LexEntry>>
+    private val sortedT9Codes: List<String>
 
     init {
         byPinyin = entries.groupBy { it.pinyin }
@@ -30,6 +31,7 @@ class Lexicon private constructor(
             .mapValues { (_, v) -> v.sortedByDescending { it.freq }.take(60) }
         byT9 = entries.groupBy { t9Code(it.pinyin) }
             .mapValues { (_, v) -> v.sortedByDescending { it.freq }.take(80) }
+        sortedT9Codes = byT9.keys.sorted()
     }
 
     fun exact(pinyin: String): List<LexEntry> = byPinyin[pinyin].orEmpty()
@@ -53,6 +55,26 @@ class Lexicon private constructor(
     fun byInitials(initials: String): List<LexEntry> = byInitials[initials].orEmpty()
 
     fun byT9(digits: String): List<LexEntry> = byT9[digits].orEmpty()
+
+    /**
+     * 九键码以 [digits] 开头、且更长的词（输入中途的补全候选）。
+     * 九键打字中途数字串往往没有精确词（如 nihao 打到 644 时），
+     * 必须靠前缀补全给候选，否则候选栏为空、只剩数字组字。
+     */
+    fun t9Completions(digits: String, limit: Int = 60): List<LexEntry> {
+        if (digits.isEmpty()) return emptyList()
+        var lo = sortedT9Codes.binarySearch(digits)
+        if (lo < 0) lo = -lo - 1
+        val out = ArrayList<LexEntry>()
+        var i = lo
+        while (i < sortedT9Codes.size && out.size < limit * 4) {
+            val code = sortedT9Codes[i]
+            if (!code.startsWith(digits)) break
+            if (code.length > digits.length) out += byT9[code].orEmpty().take(3)
+            i++
+        }
+        return out.sortedByDescending { it.freq }.take(limit)
+    }
 
     /** 把无空格拼音切成音节（贪心最长匹配，仅用于算首字母）。 */
     fun splitSyllables(pinyin: String): List<String> {

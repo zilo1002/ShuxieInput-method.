@@ -6,6 +6,7 @@ import com.zilo1002.shuxie.engine.Kana
 import com.zilo1002.shuxie.engine.LexEntry
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.engine.PinyinEngine
+import com.zilo1002.shuxie.engine.T9Input
 import com.zilo1002.shuxie.engine.WordSuggester
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -16,7 +17,7 @@ class EngineTest {
     private val syllables = setOf(
         "ni", "hao", "zhong", "guo", "shu", "ru", "fa", "peng", "you",
         "xie", "shou", "ji", "shui", "jiao", "zi", "zhi", "chi", "ci",
-        "wo", "men", "shi", "ren", "min", "ri", "bao"
+        "wo", "men", "shi", "ren", "min", "ri", "bao", "pin", "yin"
     )
     private val lexicon = Lexicon.of(
         listOf(
@@ -36,7 +37,8 @@ class EngineTest {
             LexEntry("women", "我们", 7000),
             LexEntry("renminribao", "人民日报", 900),
             LexEntry("renmin", "人民", 1600),
-            LexEntry("ribao", "日报", 700)
+            LexEntry("ribao", "日报", 700),
+            LexEntry("pinyin", "拼音", 2600)
         ),
         syllables
     )
@@ -96,6 +98,60 @@ class EngineTest {
         // nihao = 64426
         val cands = engine.t9Candidates("64426")
         assertTrue(cands.any { it.word == "你好" })
+        assertEquals("你好", cands[0].word)
+    }
+
+    @Test
+    fun t9FourCommonWords() {
+        // 你好 nihao=64426、中国 zhongguo=94664486、谢谢 xiexie=943943、拼音 pinyin=746946
+        assertEquals("你好", engine.t9Candidates("64426")[0].word)
+        assertEquals("中国", engine.t9Candidates("94664486")[0].word)
+        assertTrue(engine.t9Candidates("943943").any { it.word == "谢谢" })
+        assertEquals("拼音", engine.t9Candidates("746946")[0].word)
+    }
+
+    @Test
+    fun t9IntermediateDigitsStillHaveCandidates() {
+        // 回归：打字中途数字串无精确词时必须有补全候选，不能只剩数字组字
+        assertTrue(engine.t9Candidates("644").any { it.word == "你好" })
+        assertTrue(engine.t9Candidates("6442").any { it.word == "你好" })
+        assertTrue(engine.t9Candidates("946644").any { it.word == "中国" })
+        assertTrue(engine.t9Candidates("9").isNotEmpty())
+        assertTrue(engine.t9Candidates("64").any { it.word == "你" })
+    }
+
+    @Test
+    fun t9DigitTapGoesToComposingNotCommit() {
+        var composing = ""
+        for (d in "64426") {
+            val r = T9Input.onDigit(composing, d)
+            assertEquals("", r.commit)
+            composing = r.composing
+        }
+        assertEquals("64426", composing)
+    }
+
+    @Test
+    fun t9SpacePicksFirstCandidate() {
+        val cands = engine.t9Candidates("64426")
+        val r = T9Input.onSpace("64426", cands)
+        assertEquals("你好", r.commit)
+        assertEquals("", r.composing)
+        // 有组合无候选时空格不吞字、不上屏数字串
+        val kept = T9Input.onSpace("644", emptyList())
+        assertEquals("644", kept.composing)
+        assertEquals("", kept.commit)
+        // 无组合时空格正常上屏
+        assertEquals(" ", T9Input.onSpace("", emptyList()).commit)
+    }
+
+    @Test
+    fun t9BackspaceAndLongPressDigit() {
+        assertEquals("6442", T9Input.onBackspace("64426").composing)
+        assertEquals("", T9Input.onBackspace("6").composing)
+        val r = T9Input.onLongPressDigit('6')
+        assertEquals("6", r.commit)
+        assertEquals("", r.composing)
     }
 
     @Test
