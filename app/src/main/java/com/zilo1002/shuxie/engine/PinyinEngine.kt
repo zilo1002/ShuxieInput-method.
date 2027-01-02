@@ -1398,6 +1398,16 @@ object T9Filter {
     fun remainingDigits(digits: String, locked: List<String>): String =
         digits.drop(lockedCodeLength(locked).coerceAtMost(digits.length))
 
+    /**
+     * 词库还没加载完（识别引擎未就绪）时九键组字显示：只显示已锁定音节
+     * （拼音字母），未锁定那截原始数字绝不显示。刚启动首打时数字码仍留在
+     * 组字缓冲里（加载完按缓冲重算拼音与候选，尾巴不丢），但显示与上送宿主
+     * 的组字一律不带数字——真机反馈「刚启动的时候打字时会显示数字」根因在
+     * 此：启动窗口期引擎为 null，旧显示把剩余数字串原样拼进组字文本。
+     */
+    fun displayBeforeReady(locked: List<String>): String =
+        locked.filter { it.isNotEmpty() }.joinToString("'")
+
     /** 数字变短后，解除已经超出数字长度的锁定（从最后一个开始）。 */
     fun pruneLocks(digits: String, locked: List<String>): List<String> {
         val out = locked.toMutableList()

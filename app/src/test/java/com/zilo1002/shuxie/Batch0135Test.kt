@@ -39,7 +39,11 @@ class Batch0135Test {
         assertFalse(VoiceLogic.shouldRetryOnline(2, true, false, true))
         assertFalse(VoiceLogic.shouldRetryOnline(2, false, true, true))
         assertFalse(VoiceLogic.shouldRetryOnline(2, false, false, false))
-        assertFalse(VoiceLogic.shouldRetryOnline(7, false, false, true))
+        // 0.1.3.7 放宽：端上首试任意错误码失败都切在线重试一次
+        // （端上无语言模型时常回非网络码，旧口径直接收尾像假识别）
+        assertTrue(VoiceLogic.shouldRetryOnline(7, false, false, true))
+        assertTrue(VoiceLogic.shouldRetryOnline(5, false, false, true))
+        assertTrue(VoiceLogic.shouldRetryOnline(12, false, false, true))
         // 优先离线只看设备真有端上识别，在线默认不硬塞
         assertTrue(VoiceLogic.preferOffline(true))
         assertFalse(VoiceLogic.preferOffline(false))

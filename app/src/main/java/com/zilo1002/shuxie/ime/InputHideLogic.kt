@@ -32,3 +32,14 @@ object FinishHideDecider {
             finishToken > 0 && finishToken == started
     }
 }
+
+/**
+ * 旋屏/切换屏幕时的收键盘判定（纯逻辑）：屏幕方向真的变了（竖<->横）才收。
+ * 0 = Configuration.ORIENTATION_UNDEFINED（方向未定），不误判。
+ * 切 App 走 [FinishHideDecider]（输入结束延时判定），旋屏走这里——
+ * 两条路径分开，真机反馈「切换屏幕时自动关闭输入法键盘」。
+ */
+object ScreenSwitchDecider {
+    fun shouldHide(oldOrientation: Int, newOrientation: Int): Boolean =
+        oldOrientation != 0 && newOrientation != 0 && oldOrientation != newOrientation
+}

@@ -45,6 +45,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.EditText
@@ -128,6 +129,8 @@ class ShuxieImeService : InputMethodService() {
     // 切 App 自动收键盘：输入结束记会话、延时后判定（FinishHideDecider）
     private val finishHideSession = FinishHideDecider.Session()
     private var pendingHideRunnable: Runnable? = null
+    // 上次已知屏幕方向（0=未定）：旋屏时与新方向比对，变了就收键盘
+    private var lastOrientation: Int = 0
     // 三键导航安全区：系统导航 inset 大于手势细条时补到根底部，手势导航不加高
     private var navBottomInsetPx: Int = 0
 
@@ -281,7 +284,17 @@ class ShuxieImeService : InputMethodService() {
                 enWords = WordSuggester.load(assets.open("words-en.tsv"))
                 deWords = WordSuggester.load(assets.open("words-de.tsv"))
                 s2t = S2T.load(assets.open("s2t.txt").bufferedReader().readText())
-                handler.post { refreshCandidates(); rebuildKeyboard() }
+                handler.post {
+                    // 词库刚就绪：若启动窗口期已有人首打（组字缓冲里已有数字码），
+                    // 立刻按真引擎重算并把正确拼音推给宿主组字区，不留旧数字串
+                    if (composing.isNotEmpty()) {
+                        associationWords = emptyList()
+                        updateComposing()
+                    } else {
+                        refreshCandidates()
+                    }
+                    rebuildKeyboard()
+                }
             } catch (e: Exception) {
                 handler.post {
                     Toast.makeText(this, "舒写词库加载失败：${e.message}", Toast.LENGTH_LONG).show()
@@ -298,6 +311,17 @@ class ShuxieImeService : InputMethodService() {
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         bgVideoView?.release()
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val o = newConfig.orientation
+        // 切换屏幕（旋屏方向变化）：键盘窗口自动关闭，不等宿主自觉。
+        // 组字草稿由随之而来的 onWindowHidden 走既有提交口径收尾。
+        if (ScreenSwitchDecider.shouldHide(lastOrientation, o)) {
+            try { requestHideSelf(0) } catch (_: Exception) {}
+        }
+        if (o != 0) lastOrientation = o
     }
 
     override fun onWindowShown() {
@@ -1615,9 +1639,8 @@ class ShuxieImeService : InputMethodService() {
                 // 已锁定音节与未锁定段在拼音行视觉区分（见 rebuildCandidates）。
                 val eng = engine
                 if (eng == null) {
-                    val rest = T9Filter.remainingDigits(composing, lockedSyllables)
-                    (lockedSyllables + listOf(rest).filter { it.isNotEmpty() })
-                        .joinToString("'")
+                    // 词库未加载完：未锁定数字绝不显示/上送（启动首打显示数字根因）
+                    T9Filter.displayBeforeReady(lockedSyllables)
                 } else {
                     eng.t9DisplayPinyin(
                         composing, lockedSyllables, candidates, nineSeparators,
@@ -2041,6 +2064,9 @@ class ShuxieImeService : InputMethodService() {
             editFresh = false
             hangulState = Hangul.State()
             candidates = emptyList()
+            // 清空就把联想也关掉：旧写法漏了这一项，清完组字后残留联想会
+            // 在空组字时重新顶出来（与 clearComposing 同口径）
+            associationWords = emptyList()
         }
         if (translateMode) {
             val plan = DeleteLogic.longPressPlan(
@@ -3755,11 +3781,9 @@ class ShuxieImeService : InputMethodService() {
         }
         tabsScroll.addView(tabs)
         area.addView(tabsScroll, matchWrap())
-        // 选中签若被滚到屏外，重建后滚动归零时滚回可见
-        tabsScroll.post {
-            val idx = symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)
-            tabsScroll.scrollTo((tabWidthPx + dp(4f)) * idx, 0)
-        }
+        // 页签条不滚动（0.1.3.7 真机反馈「就是在哪里点的就在哪不用动光标」）：
+        // 点中哪个分类就停在哪个位置，不把选中项移到最前、页签条与选中指示
+        // 不跳位，只切换下方分类内容；点分类不碰宿主组字/文字光标。
         val cat = Symbols.CATEGORIES[symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)]
         // 整类 40 个符号一次铺进可滚动网格（不再分页条）：滚动区高度按
         // 「九键总高 - 页签 - 底行」算，符号页总高与九键相同、切换不跳高
@@ -5229,7 +5253,9 @@ class ShuxieImeService : InputMethodService() {
         voiceFinishing = false
         voiceLevel = 0
         val session = ++voiceSession
-        voiceStatus = "正在听…说完点「完成」"
+        // 还没真连上识别服务前只说「准备中」，等 onReadyForSpeech 才说在听——
+        // 不拿假状态冒充已经在录（真机反馈「语音依旧是假识别」的断点之一）
+        voiceStatus = "准备中…等识别服务连上"
         voiceStartedAt = System.currentTimeMillis()
         panel = Panel.VOICE
         rebuildKeyboard()
@@ -5310,6 +5336,8 @@ class ShuxieImeService : InputMethodService() {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (session != voiceSession) return
                 voiceListening = true
+                voiceStatus = "正在听…说完点「完成」"
+                updateVoiceViews()
             }
             override fun onBeginningOfSpeech() {
                 if (session != voiceSession) return
@@ -5393,7 +5421,7 @@ class ShuxieImeService : InputMethodService() {
         }
         try {
             recognizer.startListening(intent)
-            if (session == voiceSession) voiceListening = true
+            // 不在这里假置在听：等识别服务真回 onReadyForSpeech 才算开始听
         } catch (e: Exception) {
             if (session != voiceSession) return
             voiceListening = false
@@ -5428,16 +5456,19 @@ class ShuxieImeService : InputMethodService() {
                 null
             }
             if (fresh != null) {
+                // 重试换新会话代数：旧识别器销毁后若有迟到回调，凭旧代数丢弃，
+                // 不许串进这次在线会话（同代数复用是旧写法的竞态口子）
+                val retrySession = ++voiceSession
                 speechRecognizer = fresh
-                attachVoiceListener(session, fresh)
-                voiceStatus = "正在听…"
+                attachVoiceListener(retrySession, fresh)
+                voiceStatus = "准备中…等识别服务连上"
                 updateVoiceViews()
                 voiceHandler.post {
-                    if (session == voiceSession) {
-                        startListeningInternal(session, fresh, preferOffline = false)
+                    if (retrySession == voiceSession) {
+                        startListeningInternal(retrySession, fresh, preferOffline = false)
                     }
                 }
-                scheduleVoiceWatchdog(session, 30_000L)
+                scheduleVoiceWatchdog(retrySession, 30_000L)
                 return
             }
         }
@@ -5477,6 +5508,11 @@ class ShuxieImeService : InputMethodService() {
         voiceHandler.postDelayed({
             if (session != voiceSession) return@postDelayed
             if (panel != Panel.VOICE && !voiceListening && !voiceFinishing) {
+                return@postDelayed
+            }
+            // 还在听（用户说得久、超过首个 30 秒）：续期再等，不半路掐掉
+            if (voiceListening && !voiceFinishing) {
+                scheduleVoiceWatchdog(session, 30_000L)
                 return@postDelayed
             }
             voiceListening = false

@@ -28,8 +28,8 @@ android {
         applicationId = "com.zilo1002.shuxie"
         minSdk = 35
         targetSdk = 35
-        versionCode = 28
-        versionName = "0.1.3.6"
+        versionCode = 29
+        versionName = "0.1.3.7"
         // ML Kit 翻译原生库按 ABI 打包：只留真机 arm 两种 ABI（x86 模拟器不打包），
         // 避免四 ABI 全量把 APK 撑到 77MB。
         ndk {

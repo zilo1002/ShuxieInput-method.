@@ -29,10 +29,16 @@ object VoiceLogic {
     /** 网络类错误码（1 网络超时 / 2 网络 / 4 服务错误 / 11 服务器断开）。 */
     fun isNetworkError(code: Int): Boolean = code == 1 || code == 2 || code == 4 || code == 11
 
-    /** 端上识别失败后是否改用在线识别器再试一次：仅端上首试、非完成态、网络类错误。 */
+    /**
+     * 端上识别失败后是否改用在线识别器再试一次：端上首试、非完成态即重试
+     * （不限错误码）。旧口径只对网络类码重试，但端上识别没装该语言模型或
+     * 不支持该语言时系统常回非网络类错误码（如 ERROR_CLIENT=5），旧写法
+     * 直接收尾、面板一闪就关——真机反馈「语音依旧是假识别」的断点之一。
+     * 在线再试的结果或失败都如实提示，不假装在听。
+     */
     fun shouldRetryOnline(
         code: Int, alreadyRetried: Boolean, finishing: Boolean, usedOnDevice: Boolean
-    ): Boolean = usedOnDevice && !alreadyRetried && !finishing && isNetworkError(code)
+    ): Boolean = usedOnDevice && !alreadyRetried && !finishing
 
     /** 是否优先离线：只有设备真有端上识别时才优先离线，在线默认不硬塞离线优先。 */
     fun preferOffline(usedOnDevice: Boolean): Boolean = usedOnDevice
