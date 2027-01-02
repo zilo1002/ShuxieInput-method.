@@ -271,15 +271,18 @@ class Batch0134Test {
 
     @Test
     fun miniKeyboardGeometryAndGates() {
-        assertTrue(MiniKeyboardLogic.useMini(true, true, true))
-        assertFalse(MiniKeyboardLogic.useMini(false, true, true))
-        assertFalse(MiniKeyboardLogic.useMini(true, false, true))
-        assertFalse(MiniKeyboardLogic.useMini(true, true, false))
+        // 0.1.3.5 加游戏门槛：useMini(开关, 游戏激活, 已展开挂起, 面板无, 九键/笔画)
+        assertTrue(MiniKeyboardLogic.useMini(true, true, false, true, true))
+        assertFalse(MiniKeyboardLogic.useMini(false, true, false, true, true))
+        assertFalse(MiniKeyboardLogic.useMini(true, false, false, true, true))
+        assertFalse(MiniKeyboardLogic.useMini(true, true, true, true, true))
+        assertFalse(MiniKeyboardLogic.useMini(true, true, false, false, true))
+        assertFalse(MiniKeyboardLogic.useMini(true, true, false, true, false))
         assertEquals(259.2f, MiniKeyboardLogic.sizeDp(360f), 0.01f)
         assertEquals(260f, MiniKeyboardLogic.sizeDp(800f), 0.001f)
         assertEquals(180f, MiniKeyboardLogic.sizeDp(240f), 0.001f)
         assertEquals(
-            MiniKeyboardLogic.HANDLE_DP + KeyboardGeometry.nineTotalDp(1.0f) + 6f,
+            MiniKeyboardLogic.PILL_DP + KeyboardGeometry.nineTotalDp(1.0f) + 6f,
             MiniKeyboardLogic.heightDp(1.0f), 0.001f
         )
         assertEquals(160 to 100, MiniKeyboardLogic.clampOffsetPx(500, 500, 200, 200, 360, 300))

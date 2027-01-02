@@ -154,6 +154,10 @@ class ShuxieImeService : InputMethodService() {
     private var miniDragBaseX = 0
     private var miniDragBaseY = 0
     private var miniDragging = false
+    // 当前宿主是否声明游戏类别（每个输入会话在 onStartInput 重算，见 detectHostIsGame）
+    private var hostIsGame: Boolean = false
+    // 小键盘 pill「展开」临时挂起（本会话内回普通全宽键盘；新输入会话自动复位）
+    private var miniSuspended: Boolean = false
     private var shiftLayoutKey = ""
     private var symbolsPage = false
     private var symbolCategory = 0
@@ -196,6 +200,11 @@ class ShuxieImeService : InputMethodService() {
     private var voiceSession: Int = 0
     private var voiceFinishing: Boolean = false
     private var voiceRetriedOnline: Boolean = false
+    private var voiceUsedOnDevice: Boolean = false
+    private var voiceLevel: Int = 0
+    private var voiceStatusView: TextView? = null
+    private var voicePartialView: TextView? = null
+    private var voiceMeterView: TextView? = null
     private val voiceHandler = Handler(Looper.getMainLooper())
 
     // 九键音节筛选锁定与分词隔断（组字状态的一部分，清空组字时一并清）
@@ -297,6 +306,19 @@ class ShuxieImeService : InputMethodService() {
         if (mediaBgActive) bgVideoView?.play()
     }
 
+    /** 宿主是否游戏：只认应用清单声明的 GAME 类别（ApplicationInfo.category）。
+     * 没有声明的游戏/小游戏/模拟器认不出来，不假装自动识别——那种情况靠用户
+     * 手动打开「游戏模式」开关（工具箱/App 输入设置，持久保存）。 */
+    private fun detectHostIsGame(pkg: String?): Boolean {
+        if (pkg.isNullOrEmpty() || pkg == packageName) return false
+        return try {
+            packageManager.getApplicationInfo(pkg, 0).category ==
+                android.content.pm.ApplicationInfo.CATEGORY_GAME
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         // 新输入开始：作废上一次输入结束排队的收起（同 App 内换框不被误关）
@@ -307,6 +329,8 @@ class ShuxieImeService : InputMethodService() {
         if (voiceListening || panel == Panel.VOICE) invalidateVoice()
         settings = store.loadSettings()
         currentPackage = info?.packageName
+        hostIsGame = detectHostIsGame(info?.packageName)
+        miniSuspended = false
         val inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT
         val variation = inputType and InputType.TYPE_MASK_VARIATION
         val klass = inputType and InputType.TYPE_MASK_CLASS
@@ -2706,6 +2730,9 @@ class ShuxieImeService : InputMethodService() {
         nineOneKey = null
         fullShiftKey = null
         area.removeAllViews()
+        voiceStatusView = null
+        voicePartialView = null
+        voiceMeterView = null
         area.setBackgroundColor(barBgColor())
         // 键盘区高度锁定：九键/全键（中/英/德/日/韩）/笔画/五笔/双拼/数字页/
         // 符号页与快捷翻译面板、符号面板统一钉在九键总高，切换不抬高键盘区、
@@ -2713,12 +2740,21 @@ class ShuxieImeService : InputMethodService() {
         val handwritingLayout = settings.lang == Lang.ZH &&
             (settings.keyboardMode == KeyboardMode.HANDWRITING_HALF ||
                 settings.keyboardMode == KeyboardMode.HANDWRITING_FULL)
-        val pinnedDp = if (MiniKeyboardLogic.useMini(
-                settings.miniKeyboard, panel == Panel.NONE,
-                settings.lang == Lang.ZH &&
-                    (settings.keyboardMode == KeyboardMode.NINE ||
-                        settings.keyboardMode == KeyboardMode.STROKE)
-            ) && !numericMode && !symbolsPage
+        val miniGameNow = MiniKeyboardLogic.gameActive(settings.gameMode, hostIsGame)
+        val miniModeNow = settings.lang == Lang.ZH &&
+            (settings.keyboardMode == KeyboardMode.NINE ||
+                settings.keyboardMode == KeyboardMode.STROKE)
+        // 小方块面板（照参考视频）：工具箱/表情/符号/语言在小键盘模式下也是小方块
+        val miniPanelHere = MiniKeyboardLogic.useMiniPanel(
+                settings.miniKeyboard, miniGameNow, miniSuspended, miniModeNow
+            ) && !numericMode && !symbolsPage &&
+            (panel == Panel.TOOLBOX || panel == Panel.EMOJI ||
+                panel == Panel.SYMBOLS || panel == Panel.LANG)
+        val pinnedDp = if (
+            (MiniKeyboardLogic.useMini(
+                settings.miniKeyboard, miniGameNow, miniSuspended,
+                panel == Panel.NONE, miniModeNow
+            ) && !numericMode && !symbolsPage) || miniPanelHere
         ) {
             val miniH = MiniKeyboardLogic.heightDp(settings.keyHeightScale)
             if (isLandscapeNow()) {
@@ -2726,6 +2762,9 @@ class ShuxieImeService : InputMethodService() {
             } else {
                 miniH
             }
+        } else if (miniRestoreVisible()) {
+            // 展开挂起态多一条恢复小条，高度放开装（回小键盘即恢复钉高）
+            null
         } else {
             KeyboardGeometry.pinnedAreaHeightDp(
                 panel.name, symbolsPage, handwritingLayout, settings.keyHeightScale,
@@ -2740,15 +2779,15 @@ class ShuxieImeService : InputMethodService() {
             matchWrap()
         }
         when (panel) {
-            Panel.TOOLBOX -> buildToolbox(area)
+            Panel.TOOLBOX -> if (miniPanelHere) buildMiniPanel(area) else buildToolbox(area)
             Panel.PHRASES -> buildPhrasesPanel(area)
-            Panel.EMOJI -> buildEmojiPanel(area)
-            Panel.SYMBOLS -> buildSymbolsPanel(area)
+            Panel.EMOJI -> if (miniPanelHere) buildMiniPanel(area) else buildEmojiPanel(area)
+            Panel.SYMBOLS -> if (miniPanelHere) buildMiniPanel(area) else buildSymbolsPanel(area)
             Panel.CANDIDATES -> buildCandidatesPanel(area)
             Panel.ADJUST -> buildAdjustPanel(area)
             Panel.TOOLBAR_CUSTOM -> buildToolbarCustomPanel(area)
             Panel.MORE -> buildMorePanel(area)
-            Panel.LANG -> buildLangPanel(area)
+            Panel.LANG -> if (miniPanelHere) buildMiniPanel(area) else buildLangPanel(area)
             Panel.KEYBOARDS -> buildKeyboardsPanel(area)
             Panel.CUSTOM_SKIN -> buildCustomSkinPanel(area)
             Panel.VOICE -> buildVoicePanel(area)
@@ -2774,15 +2813,25 @@ class ShuxieImeService : InputMethodService() {
             KbPages.Page.NUMERIC -> buildNumericKeys(area)
             KbPages.Page.LETTERS -> when {
                 settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE ->
-                if (MiniKeyboardLogic.useMini(settings.miniKeyboard, panel == Panel.NONE, true)) {
+                if (MiniKeyboardLogic.useMini(
+                        settings.miniKeyboard, miniGameActiveNow(), miniSuspended,
+                        panel == Panel.NONE, true
+                    )
+                ) {
                     buildMiniKeys(area, stroke = false)
                 } else {
+                    if (miniRestoreVisible()) addMiniRestoreChip(area)
                     buildNineKeys(area)
                 }
                 settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.STROKE ->
-                if (MiniKeyboardLogic.useMini(settings.miniKeyboard, panel == Panel.NONE, true)) {
+                if (MiniKeyboardLogic.useMini(
+                        settings.miniKeyboard, miniGameActiveNow(), miniSuspended,
+                        panel == Panel.NONE, true
+                    )
+                ) {
                     buildMiniKeys(area, stroke = true)
                 } else {
+                    if (miniRestoreVisible()) addMiniRestoreChip(area)
                     buildStrokeKeys(area)
                 }
                 settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.HANDWRITING_HALF ->
@@ -3125,12 +3174,50 @@ class ShuxieImeService : InputMethodService() {
         ))
     }
 
-    // 游戏小键盘（0.1.3.4）：正方形方框放在键盘区内，不另画布局——九键/笔画
-    // 走原 builder 缩进方框内部，候选栏与打字行为与正常键盘一致；顶条是唯一
-    // 拖拽把手，拖动只改方框在键盘区内的偏移（带 4dp 门槛，不误触发键面）。
-    // 系统限制：输入法视图不能离开系统 IME 窗口真悬浮，本方框是窗口内可拖
-    // 缩小版；切应用随整窗一并收起（onFinishInput 隐藏失效），真机待验。
-    private fun buildMiniKeys(area: LinearLayout, stroke: Boolean) {
+    private fun miniGameActiveNow(): Boolean =
+        MiniKeyboardLogic.gameActive(settings.gameMode, hostIsGame)
+
+    private fun miniNineStrokeNow(): Boolean =
+        settings.lang == Lang.ZH &&
+            (settings.keyboardMode == KeyboardMode.NINE ||
+                settings.keyboardMode == KeyboardMode.STROKE)
+
+    private fun miniRestoreVisible(): Boolean =
+        MiniKeyboardLogic.canRestoreMini(
+            settings.miniKeyboard, miniGameActiveNow(), miniSuspended,
+            panel == Panel.NONE && !numericMode && !symbolsPage, miniNineStrokeNow()
+        )
+
+    /** 展开挂起时的恢复入口小条（回小方块形态）；只在门槛成立时出现。 */
+    private fun addMiniRestoreChip(area: LinearLayout) {
+        area.addView(TextView(this).apply {
+            text = "恢复小键盘"
+            textSize = fitTextSp(14f * settings.fontScale, 36f)
+            applyFont(medium = true)
+            setTextColor(skin().accent)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            background = pressedBackground(
+                skin().funcKeyBg, dp(Design.RADIUS_PILL).toFloat()
+            )
+            isClickable = true
+            contentDescription = "恢复游戏小键盘"
+            setOnClickListener { feedback(); miniSuspended = false; rebuildAll() }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)
+        ).apply {
+            gravity = Gravity.START
+            setMargins(dp(8f), dp(4f), 0, dp(4f))
+        })
+    }
+
+    /**
+     * 游戏小键盘外壳（照 2027-01-02 参考视频形态，0.1.3.5）：方框上方一条 pill——
+     * 左组字区、「展开」钮（临时回全宽普通键盘）、拖动把手（⠿，拖整块方框）；
+     * 下方是可滚内容区，九键/笔画与各面板都往里加。方框仍在系统 IME 窗口内，
+     * 拖不动到别的 App 上面（系统限制），不假装真悬浮；打字/候选/上屏走原路径。
+     */
+    private fun buildMiniShell(area: LinearLayout, pillText: String): LinearLayout {
         val sizeDp = MiniKeyboardLogic.sizeDp(screenWidthDpNow())
         val container = FrameLayout(this).apply {
             background = GradientDrawable().apply {
@@ -3141,26 +3228,53 @@ class ShuxieImeService : InputMethodService() {
             elevation = dp(6f).toFloat()
             clipChildren = true
         }
-        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val handle = TextView(this).apply {
-            text = "⠿ 拖动小键盘"
-            textSize = fitTextSp(12f * settings.fontScale, MiniKeyboardLogic.HANDLE_DP)
+        val stack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(stack, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(skin().funcKeyBg)
+            setPadding(dp(10f), 0, dp(4f), 0)
+        }
+        pill.addView(TextView(this).apply {
+            text = pillText
+            textSize = fitTextSp(14f * settings.fontScale, MiniKeyboardLogic.PILL_DP)
             applyFont()
+            setTextColor(skin().keyText)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false
+            contentDescription = "当前组字"
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        pill.addView(TextView(this).apply {
+            text = "展开"
+            textSize = fitTextSp(14f * settings.fontScale, MiniKeyboardLogic.PILL_DP)
+            applyFont(medium = true)
+            setTextColor(skin().accent)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            isClickable = true
+            contentDescription = "展开为普通键盘"
+            setOnClickListener { feedback(); miniSuspended = true; rebuildAll() }
+        }, LinearLayout.LayoutParams(dp(48f), dp(MiniKeyboardLogic.PILL_DP)))
+        val dragBtn = TextView(this).apply {
+            text = "⠿"
+            textSize = fitTextSp(16f * settings.fontScale, MiniKeyboardLogic.PILL_DP)
+            applyFont(medium = true)
             setTextColor(skin().funcKeyText)
             gravity = Gravity.CENTER
-            maxLines = 1
             includeFontPadding = false
             contentDescription = "拖动小键盘"
         }
-        container.addView(handle, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(MiniKeyboardLogic.HANDLE_DP)
+        pill.addView(dragBtn, LinearLayout.LayoutParams(
+            dp(36f), dp(MiniKeyboardLogic.PILL_DP)
         ))
-        container.addView(inner, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM
+        stack.addView(pill, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(MiniKeyboardLogic.PILL_DP)
         ))
-        if (stroke) buildStrokeKeys(inner) else buildNineKeys(inner)
-        handle.setOnTouchListener { _, event ->
+        dragBtn.setOnTouchListener { _, event ->
             val lp = container.layoutParams as? LinearLayout.LayoutParams
                 ?: return@setOnTouchListener false
             when (event.actionMasked) {
@@ -3200,13 +3314,42 @@ class ShuxieImeService : InputMethodService() {
                 else -> false
             }
         }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(content, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        stack.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
         val lp = LinearLayout.LayoutParams(
-            dp(sizeDp), ViewGroup.LayoutParams.WRAP_CONTENT
+            dp(sizeDp), dp(MiniKeyboardLogic.heightDp(settings.keyHeightScale))
         )
         lp.gravity = Gravity.START or Gravity.TOP
         lp.leftMargin = miniOffsetXPx
         lp.topMargin = miniOffsetYPx
         area.addView(container, lp)
+        return content
+    }
+
+    private fun buildMiniKeys(area: LinearLayout, stroke: Boolean) {
+        val inner = buildMiniShell(area, composing)
+        if (stroke) buildStrokeKeys(inner) else buildNineKeys(inner)
+    }
+
+    /** 小键盘模式下工具箱/表情/符号/语言的小方块版：同一外壳，内容照原 builder。 */
+    private fun buildMiniPanel(area: LinearLayout) {
+        val inner = buildMiniShell(area, "")
+        when (panel) {
+            Panel.TOOLBOX -> buildToolbox(inner)
+            Panel.EMOJI -> buildEmojiPanel(inner)
+            Panel.SYMBOLS -> buildSymbolsPanel(inner)
+            Panel.LANG -> buildLangPanel(inner)
+            else -> buildToolbox(inner)
+        }
     }
 
     private fun buildNineKeys(area: LinearLayout) {
@@ -3685,10 +3828,15 @@ class ShuxieImeService : InputMethodService() {
             setPadding(dp(14f), dp(6f), dp(14f), dp(4f))
             isClickable = true
             setOnClickListener {
-                val wasCandidates = panel == Panel.CANDIDATES
-                panel = Panel.NONE
-                rebuildKeyboard()
-                if (!(wasCandidates && refreshExpandIconOnly())) rebuildCandidates()
+                if (panel == Panel.VOICE) {
+                    // 语音面板点「返回键盘」=取消识别并关麦，不能只换界面留着麦克风在录
+                    cancelVoice()
+                } else {
+                    val wasCandidates = panel == Panel.CANDIDATES
+                    panel = Panel.NONE
+                    rebuildKeyboard()
+                    if (!(wasCandidates && refreshExpandIconOnly())) rebuildCandidates()
+                }
             }
         }
         row.addView(back)
@@ -3887,6 +4035,21 @@ class ShuxieImeService : InputMethodService() {
             }),
             "游戏小键盘" to ("游戏小键盘 ${if (settings.miniKeyboard) "开" else "关"}" to {
                 settings.miniKeyboard = !settings.miniKeyboard
+                miniSuspended = false
+                miniOffsetXPx = 0; miniOffsetYPx = 0
+                store.saveSettings(settings)
+                // 照参考视频口径：开/关都弹提示；非游戏模式开启只待命不弹出
+                Toast.makeText(
+                    this,
+                    MiniKeyboardLogic.miniToast(
+                        settings.miniKeyboard, miniGameActiveNow()
+                    ),
+                    Toast.LENGTH_LONG
+                ).show()
+                rebuildAll()
+            }),
+            "游戏模式" to ("游戏模式 ${if (settings.gameMode) "开" else "关"}" to {
+                settings.gameMode = !settings.gameMode
                 miniOffsetXPx = 0; miniOffsetYPx = 0
                 store.saveSettings(settings); rebuildAll()
             }),
@@ -3901,7 +4064,7 @@ class ShuxieImeService : InputMethodService() {
         val icons = mapOf(
             "键盘调节" to "⌨", "快捷翻译" to "译", "抬高" to "↑", "按键反馈" to "♪", "单手" to "◐",
             "夜间" to "☾", "繁体" to "繁", "中文联想" to "联", "皮肤" to "◑",
-            "游戏小键盘" to "▣", "自定义皮肤" to "✦", "定制工具栏" to "☰",
+            "游戏小键盘" to "▣", "游戏模式" to "游", "自定义皮肤" to "✦", "定制工具栏" to "☰",
             "帮助与反馈" to "?", "更多设置" to "⚙"
         )
         val items = DropdownLogic.TOOLBOX_LABELS.mapNotNull { label ->
@@ -5033,7 +5196,7 @@ class ShuxieImeService : InputMethodService() {
     // ---------------- 语音输入 ----------------
 
     /**
-    * 语音输入：系统 SpeechRecognizer，优先离线（EXTRA_PREFER_OFFLINE），
+    * 语音输入：系统 SpeechRecognizer，设备有端上识别用端上、没有走系统在线，
     * 中文优先、跟随当前语言。入口：长按空格（主）、工具栏语音图标（第二）。
     * 权限只在触发语音时检查；没权限跳主界面申请，不崩溃。
     */
@@ -5064,15 +5227,24 @@ class ShuxieImeService : InputMethodService() {
         voicePartial = ""
         voiceRetriedOnline = false
         voiceFinishing = false
+        voiceLevel = 0
         val session = ++voiceSession
-        voiceStatus = "正在听…说完点「完成」，或再长按空格结束"
+        voiceStatus = "正在听…说完点「完成」"
         voiceStartedAt = System.currentTimeMillis()
         panel = Panel.VOICE
         rebuildKeyboard()
         rebuildCandidates()
+        // 每次从零创建识别器，不再复用上次会话的旧实例（出错/停录后复用会
+        // 静默不起作用，看着像假按钮）；设备有端上识别用端上、没有就走系统
+        // 在线默认，都不先硬塞离线优先（无离线包时旧写法首试立刻网络类报错）。
+        destroyVoiceRecognizer()
+        voiceUsedOnDevice = try {
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        } catch (e: Exception) {
+            false
+        }
         val recognizer = try {
-            speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this)
-                .also { speechRecognizer = it }
+            createVoiceRecognizer(voiceUsedOnDevice)
         } catch (e: Exception) {
             voiceSession++
             Toast.makeText(this, "语音识别启动失败：${e.message}", Toast.LENGTH_LONG).show()
@@ -5081,6 +5253,59 @@ class ShuxieImeService : InputMethodService() {
             rebuildCandidates()
             return
         }
+        speechRecognizer = recognizer
+        attachVoiceListener(session, recognizer)
+        // 下一消息再拉起：给刚绑定的识别服务留一拍连接时间；期间被取消时
+        // 会话代数已变，迟到的拉起会被拦下，不会隔着新界面偷偷开麦。
+        voiceHandler.post {
+            if (session == voiceSession) {
+                startListeningInternal(
+                    session, recognizer,
+                    preferOffline = VoiceLogic.preferOffline(voiceUsedOnDevice)
+                )
+            }
+        }
+        scheduleVoiceWatchdog(session, 30_000L)
+    }
+
+    /** 按设备能力新建识别器：有端上识别用端上 SpeechRecognizer，否则系统默认。 */
+    private fun createVoiceRecognizer(onDevice: Boolean): SpeechRecognizer =
+        if (onDevice) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(applicationContext)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(applicationContext)
+        }
+
+    /** 销毁并清空当前识别器引用（下次从零创建）。 */
+    private fun destroyVoiceRecognizer() {
+        try {
+            speechRecognizer?.destroy()
+        } catch (e: Exception) {
+            // 已销毁，忽略
+        }
+        speechRecognizer = null
+    }
+
+    /** 只刷新语音面板内现成控件（状态/电平/临时文字），不整盘重建。 */
+    private fun updateVoiceViews() {
+        voiceStatusView?.let {
+            if (it.isAttachedToWindow) it.text = voiceStatus
+        }
+        voiceMeterView?.let {
+            if (it.isAttachedToWindow) it.text = VoiceLogic.meterText(voiceLevel)
+        }
+        voicePartialView?.let {
+            if (it.isAttachedToWindow) {
+                it.text = voicePartial.ifBlank { "（识别文字会出现在这里）" }
+                it.setTextColor(
+                    if (voicePartial.isBlank()) Design.textTertiary(skin())
+                    else skin().candidateText
+                )
+            }
+        }
+    }
+
+    private fun attachVoiceListener(session: Int, recognizer: SpeechRecognizer) {
         recognizer.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 if (session != voiceSession) return
@@ -5089,18 +5314,22 @@ class ShuxieImeService : InputMethodService() {
             override fun onBeginningOfSpeech() {
                 if (session != voiceSession) return
                 voiceStatus = "正在听…"
-                if (panel == Panel.VOICE) rebuildKeyboard()
+                updateVoiceViews()
             }
             override fun onRmsChanged(rmsdB: Float) {
                 if (session != voiceSession) return
-                if (panel == Panel.VOICE) rebuildKeyboard()
+                // 只刷新电平条：不再每帧整盘重建（旧写法把 rmsdB 直接无视、
+                // 状态点按秒数假跳，是真机反馈「语音是假的」的断点之一）
+                voiceLevel = VoiceLogic.meterLevel(rmsdB)
+                voiceMeterView?.let {
+                    if (it.isAttachedToWindow) it.text = VoiceLogic.meterText(voiceLevel)
+                }
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
                 if (session != voiceSession) return
                 voiceStatus = "识别中…"
-                if (panel == Panel.VOICE) rebuildKeyboard()
-                // 已说完但迟迟没有结果/错误回调时看门狗收尾，不假死在面板上
+                updateVoiceViews()
                 scheduleVoiceWatchdog(session, 10_000L)
             }
             override fun onError(error: Int) {
@@ -5110,11 +5339,21 @@ class ShuxieImeService : InputMethodService() {
                 if (session != voiceSession) return
                 voiceListening = false
                 voiceFinishing = false
+                voiceLevel = 0
                 val text = results
-                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull().orEmpty()
-                if (text.isNotBlank()) commitText(text)
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                if (text.isNotBlank()) {
+                    commitText(text)
+                } else {
+                    Toast.makeText(
+                        this@ShuxieImeService,
+                        VoiceLogic.errorMessage(SpeechRecognizer.ERROR_NO_MATCH),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 voicePartial = ""
+                destroyVoiceRecognizer()
                 voiceSession++
                 panel = Panel.NONE
                 rebuildKeyboard()
@@ -5123,14 +5362,12 @@ class ShuxieImeService : InputMethodService() {
             override fun onPartialResults(partialResults: Bundle?) {
                 if (session != voiceSession) return
                 voicePartial = partialResults
-                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.firstOrNull().orEmpty()
-                if (panel == Panel.VOICE) rebuildKeyboard()
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull().orEmpty()
+                updateVoiceViews()
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        startListeningInternal(session, recognizer, preferOffline = true)
-        scheduleVoiceWatchdog(session, 30_000L)
     }
 
     /** 用给定偏好（离线优先/在线）真正拉起识别；启动抛异常时走失败收尾。 */
@@ -5161,6 +5398,7 @@ class ShuxieImeService : InputMethodService() {
             if (session != voiceSession) return
             voiceListening = false
             voiceSession++
+            if (speechRecognizer === recognizer) destroyVoiceRecognizer()
             Toast.makeText(this, "语音识别启动失败：${e.message}", Toast.LENGTH_LONG).show()
             panel = Panel.NONE
             rebuildKeyboard()
@@ -5168,30 +5406,45 @@ class ShuxieImeService : InputMethodService() {
         }
     }
 
-    /** 识别错误收尾：离线网络类失败在线重试一次；其余销毁识别器下次重建。 */
+    /** 识别错误收尾：端上识别网络类失败且未重试过时，销毁它改用在线识别器从零再试一次；其余销毁下次重建。 */
     private fun handleVoiceError(
         session: Int,
         recognizer: SpeechRecognizer,
         error: Int
     ) {
         if (session != voiceSession) return
-        val offlineNetworkError = error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-            error == SpeechRecognizer.ERROR_NETWORK ||
-            error == SpeechRecognizer.ERROR_SERVER ||
-            error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED
-        if (!voiceRetriedOnline && !voiceFinishing && offlineNetworkError) {
-            // 设备无离线识别包时离线优先会立刻网络失败，改在线再试一次，
-            // 不让用户误以为麦克风是假的
+        if (VoiceLogic.shouldRetryOnline(
+                error, voiceRetriedOnline, voiceFinishing, voiceUsedOnDevice
+            )
+        ) {
+            // 端上识别失败：旧实例状态不可靠，销毁后从零建在线识别器再试
+            // （旧写法在原实例上再拉一次，经常不起作用——真机「假的」断点之一）
             voiceRetriedOnline = true
-            voiceStatus = "正在听…"
-            if (panel == Panel.VOICE) rebuildKeyboard()
-            startListeningInternal(session, recognizer, preferOffline = false)
-            scheduleVoiceWatchdog(session, 30_000L)
-            return
+            voiceUsedOnDevice = false
+            destroyVoiceRecognizer()
+            val fresh = try {
+                createVoiceRecognizer(onDevice = false)
+            } catch (e: Exception) {
+                null
+            }
+            if (fresh != null) {
+                speechRecognizer = fresh
+                attachVoiceListener(session, fresh)
+                voiceStatus = "正在听…"
+                updateVoiceViews()
+                voiceHandler.post {
+                    if (session == voiceSession) {
+                        startListeningInternal(session, fresh, preferOffline = false)
+                    }
+                }
+                scheduleVoiceWatchdog(session, 30_000L)
+                return
+            }
         }
         voiceListening = false
         val finishing = voiceFinishing
         voiceFinishing = false
+        voiceLevel = 0
         if (voicePartial.isNotBlank() &&
             (finishing || error == SpeechRecognizer.ERROR_NO_MATCH ||
                 error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
@@ -5199,13 +5452,16 @@ class ShuxieImeService : InputMethodService() {
             commitText(voicePartial)
         }
         voicePartial = ""
-        // 出错后的识别器状态不可靠，销毁它，下次点语音从零创建
-        try {
-            recognizer.destroy()
-        } catch (e: Exception) {
-            // 已销毁，忽略
+        // 出错后的识别器状态不可靠，一律销毁清空引用，下次点语音从零创建
+        if (speechRecognizer === recognizer) {
+            destroyVoiceRecognizer()
+        } else {
+            try {
+                recognizer.destroy()
+            } catch (e: Exception) {
+                // 已销毁，忽略
+            }
         }
-        if (speechRecognizer === recognizer) speechRecognizer = null
         voiceSession++
         Toast.makeText(this, VoiceLogic.errorMessage(error), Toast.LENGTH_LONG).show()
         panel = Panel.NONE
@@ -5225,6 +5481,7 @@ class ShuxieImeService : InputMethodService() {
             }
             voiceListening = false
             voiceFinishing = false
+            voiceLevel = 0
             if (voicePartial.isNotBlank()) {
                 commitText(voicePartial)
             } else {
@@ -5241,6 +5498,7 @@ class ShuxieImeService : InputMethodService() {
                 // 识别器已停，忽略
             }
             voiceSession++
+            destroyVoiceRecognizer()
             panel = Panel.NONE
             rebuildKeyboard()
             rebuildCandidates()
@@ -5257,7 +5515,7 @@ class ShuxieImeService : InputMethodService() {
         if (!voiceListening && panel != Panel.VOICE) return
         voiceFinishing = true
         voiceStatus = "识别中…"
-        if (panel == Panel.VOICE) rebuildKeyboard()
+        updateVoiceViews()
         try {
             speechRecognizer?.stopListening()
         } catch (e: Exception) {
@@ -5271,6 +5529,7 @@ class ShuxieImeService : InputMethodService() {
             if (voicePartial.isNotBlank()) commitText(voicePartial)
             voicePartial = ""
             voiceSession++
+            destroyVoiceRecognizer()
             panel = Panel.NONE
             rebuildKeyboard()
             rebuildCandidates()
@@ -5282,16 +5541,19 @@ class ShuxieImeService : InputMethodService() {
     }
 
     /** 只作废语音会话（不碰界面），供失焦/切输入框时调用。 */
+    /** 只作废语音会话（不碰界面），供失焦/切输入框时调用。 */
     private fun invalidateVoice() {
         voiceSession++
         voiceFinishing = false
         voiceListening = false
         voicePartial = ""
+        voiceLevel = 0
         try {
             speechRecognizer?.cancel()
         } catch (e: Exception) {
             // 识别器已停，忽略
         }
+        destroyVoiceRecognizer()
     }
 
     private fun cancelVoice() {
@@ -5541,35 +5803,106 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun buildVoicePanel(area: LinearLayout) {
+        // 语音面板钉在键盘区内（VOICE 已进 pinnedAreaHeightDp 九键总高清单）：
+        // 标题 + 状态与真实音量一行 + 临时文字滚动区（长句在区内滚，不把窗口
+        // 撑高）+ 完成/取消一行，任何内容都不超出键盘范围（0.1.3.5 真机反馈）。
+        // 旧写法：默认四行滚动视口（248dp）+ 不限高临时文字 + 面板不钉高，
+        // 窗口被撑出键盘区、盖到宿主界面上。
         panelTitle(area, "语音输入")
-        val elapsed = ((System.currentTimeMillis() - voiceStartedAt) / 1000)
-        .coerceAtLeast(0)
-        val dots = "●".repeat(((elapsed % 3) + 1).toInt())
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16f), dp(6f), dp(16f), dp(2f))
+        }
         val status = TextView(this).apply {
-            text = "$voiceStatus $dots"
-            textSize = 16f * settings.fontScale
+            text = voiceStatus
+            textSize = fitTextSp(16f * settings.fontScale, 30f)
+            applyFont(medium = true)
+            setTextColor(skin().accent)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            includeFontPadding = false
+        }
+        voiceStatusView = status
+        statusRow.addView(
+            status,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val meter = TextView(this).apply {
+            text = VoiceLogic.meterText(voiceLevel)
+            textSize = 15f * settings.fontScale
             applyFont(medium = true)
             setTextColor(skin().accent)
             gravity = Gravity.CENTER
-            setPadding(dp(16f), dp(10f), dp(16f), dp(6f))
+            includeFontPadding = false
+            contentDescription = "麦克风音量"
         }
-        area.addView(status, matchWrap())
+        voiceMeterView = meter
+        statusRow.addView(
+            meter,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(dp(8f), 0, 0, 0) }
+        )
+        area.addView(statusRow, matchWrap())
+        val scroll = ScrollView(this).apply { isFillViewport = true }
         val partial = TextView(this).apply {
             text = voicePartial.ifBlank { "（识别文字会出现在这里）" }
-            textSize = 18f * settings.fontScale
+            textSize = fitTextSp(18f * settings.fontScale, 44f)
             applyFont()
             setTextColor(
-                if (voicePartial.isBlank()) Design.textTertiary(skin()) else skin().candidateText
+                if (voicePartial.isBlank()) Design.textTertiary(skin())
+                else skin().candidateText
             )
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
             setPadding(dp(16f), dp(6f), dp(16f), dp(10f))
+            includeFontPadding = false
         }
-        area.addView(partial, matchWrap())
-        val items = listOf<Pair<String, () -> Unit>>(
-            "完成" to { stopVoice(commitPartial = true) },
-            "取消" to { cancelVoice() }
+        voicePartialView = partial
+        scroll.addView(
+            partial,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         )
-        gridButtons(area, items, columns = 2, heightDp = 56f)
+        // 临时文字区吃掉钉高后的剩余高度、区内滚动——长句不撑出键盘范围
+        area.addView(
+            scroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12f), dp(4f), dp(12f), dp(8f))
+        }
+        fun voiceButton(label: String, desc: String, action: () -> Unit): View =
+            TextView(this).apply {
+                text = label
+                textSize = fitTextSp(Design.TEXT_PANEL_ITEM * settings.fontScale, 52f)
+                applyFont(medium = true)
+                setTextColor(skin().keyText)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                background = pressedBackground(
+                    skin().keyBg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
+                )
+                isClickable = true
+                contentDescription = desc
+                setOnClickListener { feedback(); action() }
+            }
+        buttons.addView(
+            voiceButton("完成", "完成语音输入") { stopVoice(commitPartial = true) },
+            LinearLayout.LayoutParams(0, dp(52f), 1f).apply {
+                setMargins(dp(4f), 0, dp(4f), 0)
+            }
+        )
+        buttons.addView(
+            voiceButton("取消", "取消语音输入") { cancelVoice() },
+            LinearLayout.LayoutParams(0, dp(52f), 1f).apply {
+                setMargins(dp(4f), 0, dp(4f), 0)
+            }
+        )
+        area.addView(buttons, matchWrap())
     }
 
     /**

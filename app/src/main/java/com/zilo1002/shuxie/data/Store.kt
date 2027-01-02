@@ -19,6 +19,7 @@ data class Settings(
     var traditional: Boolean = false,
     var chineseAssoc: Boolean = false, // 中文联想：选完词/字上屏后显示以其为前缀的词
     var miniKeyboard: Boolean = false, // 游戏小悬浮键盘（九键/笔画方框缩小版）
+    var gameMode: Boolean = false, // 手动游戏模式：游戏小键盘生效门槛之一（见 MiniKeyboardLogic）
     var oneHand: Int = 0, // 0 关，1 左，2 右
     var raiseDp: Int = 0,
     var keyHeightScale: Float = 1.0f,
@@ -148,6 +149,7 @@ class Store(context: Context) : PersonalAdjuster {
         s.traditional = prefs.getBoolean("traditional", false)
         s.chineseAssoc = prefs.getBoolean("chinese_assoc", false)
         s.miniKeyboard = prefs.getBoolean("mini_keyboard", false)
+        s.gameMode = prefs.getBoolean("game_mode", false)
         s.oneHand = prefs.getInt("onehand", 0).coerceIn(0, 2)
         s.raiseDp = prefs.getInt("raise", 0).coerceIn(0, 56)
         // 缩放存坏（如 0/NaN）会让键帽与文字消失到不可见，读入时钳到可用范围
@@ -225,6 +227,7 @@ class Store(context: Context) : PersonalAdjuster {
             .putBoolean("traditional", s.traditional)
             .putBoolean("chinese_assoc", s.chineseAssoc)
             .putBoolean("mini_keyboard", s.miniKeyboard)
+            .putBoolean("game_mode", s.gameMode)
             .putInt("onehand", s.oneHand)
             .putInt("raise", s.raiseDp)
             .putFloat("keyh", s.keyHeightScale)

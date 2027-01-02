@@ -25,6 +25,7 @@ import com.zilo1002.shuxie.data.Phrase
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.ime.BundledFont
+import com.zilo1002.shuxie.ime.AppLayout
 import com.zilo1002.shuxie.ime.AppTabs
 import com.zilo1002.shuxie.ime.Design
 import com.zilo1002.shuxie.ime.LoopSegmentView
@@ -55,6 +56,7 @@ class MainActivity : Activity() {
     private var tabButtons: List<TextView> = emptyList()
     private var tabContainers: List<LinearLayout> = emptyList()
     private var tabScroll: ScrollView? = null
+    private var imeStatusView: TextView? = null
 
     // 皮肤背景预览播放器（须随界面重建释放，避免旧预览继续播）
     private val skinBgViews = mutableListOf<LoopSegmentView>()
@@ -134,6 +136,21 @@ class MainActivity : Activity() {
             currentTab = 1
             buildUi()
         }
+        // 输入法点语音跳来申请麦克风：主界面已在栈里时走 onNewIntent，
+        // 以前这里漏接会静默丢掉申请（0.1.3.5：点了语音像假按钮）
+        if (intent.getBooleanExtra("request_mic", false)) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                Toast.makeText(
+                    this, "麦克风已授权，回键盘长按空格就能语音输入", Toast.LENGTH_LONG
+                ).show()
+            } else {
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.RECORD_AUDIO), 1001
+                )
+            }
+        }
         when (intent.getStringExtra("skin_bg")) {
             "image" -> { currentTab = 1; showTab(); pickSkinMedia(image = true) }
             "video" -> { currentTab = 1; showTab(); pickSkinMedia(image = false) }
@@ -177,12 +194,24 @@ class MainActivity : Activity() {
 
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
 
-    private fun title(text: String, size: Float = 22f): TextView = TextView(this).apply {
+    /** 页标题（每页第一行）：26sp，与区段标题拉开层级（0.1.3.5 六页重排）。 */
+    private fun pageTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 26f
+        setTextColor(ink)
+        applyFont(medium = true)
+        setPadding(0, dp(10f), 0, dp(4f))
+        letterSpacing = 0.02f
+        includeFontPadding = true
+    }
+
+    /** 区段标题：18sp，页内分组靠它分段（不再与页标题同级同字号）。 */
+    private fun title(text: String, size: Float = 18f): TextView = TextView(this).apply {
         this.text = text
         textSize = size
         setTextColor(ink)
         applyFont(medium = true)
-        setPadding(0, dp(26f), 0, dp(8f))
+        setPadding(0, dp(AppLayout.SECTION_GAP_DP), 0, dp(6f))
         letterSpacing = 0.02f
         includeFontPadding = true
     }
@@ -192,8 +221,50 @@ class MainActivity : Activity() {
         textSize = 15f
         applyFont()
         setTextColor(muted)
+        setPadding(0, dp(2f), 0, dp(10f))
+        setLineSpacing(0f, 1.25f)
+    }
+
+    /** 组内小字说明（贴着控件放，不再用与正文同级的 body 飘在控件外）。 */
+    private fun caption(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13.5f
+        applyFont()
+        setTextColor(muted)
         setPadding(0, dp(2f), 0, dp(8f))
         setLineSpacing(0f, 1.25f)
+    }
+
+    /** 分组卡片容器：同类项成组、统一内边距与外间距，取代满页平铺的单条卡片。 */
+    private fun groupCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = cardBackground()
+        setPadding(
+            dp(AppLayout.CARD_PAD_X_DP), dp(AppLayout.CARD_PAD_Y_DP),
+            dp(AppLayout.CARD_PAD_X_DP), dp(AppLayout.CARD_PAD_Y_DP)
+        )
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, dp(2f), 0, dp(10f)) }
+    }
+
+    /** 卡片内分组小标签（色板四组、开关组等）。 */
+    private fun groupLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        applyFont(medium = true)
+        setTextColor(muted)
+        letterSpacing = 0.04f
+        includeFontPadding = false
+        setPadding(0, dp(4f), 0, dp(8f))
+    }
+
+    /** 组内分隔线（开关行之间）。 */
+    private fun divider(): View = View(this).apply {
+        setBackgroundColor(hairline)
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)
+        ).apply { setMargins(0, dp(8f), 0, dp(8f)) }
     }
 
     private fun button(text: String, action: () -> Unit): Button = Button(this).apply {
@@ -212,18 +283,53 @@ class MainActivity : Activity() {
         layoutParams = lp
     }
 
+    /** 主按钮（实色强调）：每页只给最重要的动作，避免满页按钮一个样无主次。 */
+    private fun primaryButton(text: String, action: () -> Unit): Button = Button(this).apply {
+        this.text = text
+        textSize = 16f
+        applyFont(medium = true)
+        setTextColor(paper)
+        background = GradientDrawable().apply {
+            cornerRadius = dp(16f).toFloat()
+            setColor(accent)
+        }
+        stateListAnimator = null
+        minHeight = dp(52f)
+        setOnClickListener { action() }
+        val lp = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        lp.setMargins(0, dp(5f), 0, dp(5f))
+        layoutParams = lp
+    }
+
+    /** 危险动作按钮（清除类）：红色示警，与普通按钮拉开区别防误点。 */
+    private fun dangerButton(text: String, action: () -> Unit): Button =
+        button(text, action).apply { setTextColor(0xFFB3261E.toInt()) }
+
+    /** 单行输入框统一款：与上方控件留 8dp 间距，不再两框贴在一起没缝。 */
+    private fun inputField(hintText: String): EditText = EditText(this).apply {
+        hint = hintText
+        textSize = 15f
+        applyFont()
+        setTextColor(ink)
+        background = cardBackground()
+        minHeight = dp(52f)
+        setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+        contentDescription = hintText
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, dp(8f), 0, 0) }
+    }
+
     private fun switchRow(
         label: String, checked: Boolean, onChange: (Boolean) -> Unit
     ): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            minimumHeight = dp(56f)
-            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
-            background = cardBackground()
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, dp(3f), 0, dp(3f)) }
+            minimumHeight = dp(54f)
+            setPadding(dp(2f), dp(11f), dp(2f), dp(11f))
         }
         row.addView(TextView(this).apply {
             text = label
@@ -240,6 +346,21 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, v -> onChange(v) }
         })
         return row
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 概览页状态行随回前台刷新（不重建整页，试打框文字不丢）
+        refreshImeStatus()
+    }
+
+    /** 概览页当前输入法状态行文本（只显示，不改任何设置）。 */
+    private fun refreshImeStatus() {
+        val current = AndroidSettings.Secure.getString(
+            contentResolver, AndroidSettings.Secure.DEFAULT_INPUT_METHOD
+        )
+        imeStatusView?.text =
+            AppLayout.imeStatusText(AppLayout.isCurrentIme(current, packageName))
     }
 
     private fun buildUi() {
@@ -260,7 +381,10 @@ class MainActivity : Activity() {
         }
         fun newPage(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20f), dp(10f), dp(20f), dp(28f))
+            setPadding(
+                dp(AppLayout.PAGE_PAD_X_DP), dp(AppLayout.PAGE_PAD_TOP_DP),
+                dp(AppLayout.PAGE_PAD_X_DP), dp(AppLayout.PAGE_PAD_BOTTOM_DP)
+            )
             visibility = View.GONE
         }
         val pageOverview = newPage()
@@ -277,16 +401,32 @@ class MainActivity : Activity() {
         col.addView(title("舒写", 30f))
         col.addView(body("为自己打字更顺手而做的输入法。选词要准，切换要顺，核心输入离线、本地。"))
 
+        // 当前输入法状态行（只读显示）：回前台时在 onResume 刷新，不重建页面、不丢试打字
+        val statusCard = groupCard()
+        col.addView(statusCard)
+        imeStatusView = TextView(this).apply {
+            textSize = 15f
+            applyFont(medium = true)
+            setTextColor(accent)
+            includeFontPadding = false
+            setPadding(0, dp(2f), 0, dp(2f))
+            contentDescription = "当前输入法状态"
+        }
+        statusCard.addView(imeStatusView)
+        refreshImeStatus()
+
         col.addView(title("第一步：启用舒写"))
-        col.addView(body(
+        val enableCard = groupCard()
+        col.addView(enableCard)
+        enableCard.addView(body(
             "1. 点下面按钮，跳到系统输入法设置，打开「舒写」开关。\n" +
                 "2. 回到这里，点「切换到舒写」，在列表里选舒写。\n" +
                 "3. 在试打框里打一句，确认候选和切换都正常。"
         ))
-        col.addView(button("打开系统输入法设置") {
+        enableCard.addView(primaryButton("打开系统输入法设置") {
             startActivity(Intent(AndroidSettings.ACTION_INPUT_METHOD_SETTINGS))
         })
-        col.addView(button("切换到舒写") {
+        enableCard.addView(button("切换到舒写") {
             val imm = getSystemService(InputMethodManager::class.java)
             imm?.showInputMethodPicker()
         })
@@ -328,7 +468,7 @@ class MainActivity : Activity() {
                 setMargins(dp(3f), dp(4f), dp(3f), dp(4f))
             })
         }
-        fun swatchRow(current: Int, colors: List<Int>, onPick: (Int) -> Unit) {
+        fun swatchRow(parent: LinearLayout, current: Int, colors: List<Int>, onPick: (Int) -> Unit) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             colors.forEach { color ->
                 val selected = color == current
@@ -354,36 +494,44 @@ class MainActivity : Activity() {
                     setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
                 })
             }
-            col.addView(row)
+            parent.addView(row)
         }
 
         // —— 键盘与皮肤页（夜间开关原在常用设置里，移到这里与皮肤同页）
         col = pageSkin
-        col.addView(title("键盘与皮肤"))
+        col.addView(pageTitle("键盘与皮肤"))
         col.addView(body(
             "夜间模式、预设皮肤、自定义配色都在本页，改完立即存盘生效。" +
                 "开启夜间时键盘强制走墨黑皮肤；关掉后恢复预设或自定义配色。"
         ))
-        col.addView(switchRow("夜间模式", settings.nightMode) {
+        val nightCard = groupCard()
+        col.addView(nightCard)
+        nightCard.addView(switchRow("夜间模式", settings.nightMode) {
             settings.nightMode = it; store.saveSettings(settings)
         })
         col.addView(title("预设皮肤"))
-        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        col.addView(presetRow)
-        Skins.ALL.forEachIndexed { i, sk ->
-            addChip(presetRow, sk.name, settings.skin == i && !settings.nightMode) {
-                settings.skin = i
-                settings.nightMode = false
-                store.saveSettings(settings)
-                buildUi()
+        val presetCard = groupCard()
+        col.addView(presetCard)
+        Skins.ALL.withIndex().chunked(3).forEach { chunk ->
+            val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            presetCard.addView(presetRow)
+            chunk.forEach { (i, sk) ->
+                addChip(presetRow, sk.name, settings.skin == i && !settings.nightMode) {
+                    settings.skin = i
+                    settings.nightMode = false
+                    store.saveSettings(settings)
+                    buildUi()
+                }
             }
         }
-        col.addView(body(
+        presetCard.addView(caption(
             "切换预设皮肤不会清空下面的自定义配色；标题栏选自定义后，键盘工具箱的" +
                 "「皮肤」项会显示「自定义」。自定义只覆盖你点的那几项，没点的走预设。"
         ))
         col.addView(title("自定义皮肤"))
         col.addView(body("点色块即存盘生效。键盘背景改了，候选与工具栏文字会按背景明暗自动派生。"))
+        val customCard = groupCard()
+        col.addView(customCard)
         val pickBg: (Int) -> Unit = { c ->
             settings.customBg = c; settings.nightMode = false
             store.saveSettings(settings); buildUi()
@@ -400,15 +548,15 @@ class MainActivity : Activity() {
             settings.customAccent = c; settings.nightMode = false
             store.saveSettings(settings); buildUi()
         }
-        col.addView(body("键盘背景"))
-        swatchRow(settings.customBg, Skins.CUSTOM_BG_COLORS, pickBg)
-        col.addView(body("按键底色"))
-        swatchRow(settings.customKeyBg, Skins.CUSTOM_KEY_BG_COLORS, pickKeyBg)
-        col.addView(body("按键文字"))
-        swatchRow(settings.customKeyText, Skins.CUSTOM_KEY_TEXT_COLORS, pickKeyText)
-        col.addView(body("强调色（首选候选/选中态）"))
-        swatchRow(settings.customAccent, Skins.CUSTOM_ACCENT_COLORS, pickAccent)
-        col.addView(button("恢复默认配色") {
+        customCard.addView(groupLabel("键盘背景"))
+        swatchRow(customCard, settings.customBg, Skins.CUSTOM_BG_COLORS, pickBg)
+        customCard.addView(groupLabel("按键底色"))
+        swatchRow(customCard, settings.customKeyBg, Skins.CUSTOM_KEY_BG_COLORS, pickKeyBg)
+        customCard.addView(groupLabel("按键文字"))
+        swatchRow(customCard, settings.customKeyText, Skins.CUSTOM_KEY_TEXT_COLORS, pickKeyText)
+        customCard.addView(groupLabel("强调色（首选候选/选中态）"))
+        swatchRow(customCard, settings.customAccent, Skins.CUSTOM_ACCENT_COLORS, pickAccent)
+        customCard.addView(button("恢复默认配色") {
             settings.customBg = 0; settings.customKeyBg = 0
             settings.customKeyText = 0; settings.customAccent = 0
             store.saveSettings(settings); buildUi()
@@ -707,9 +855,12 @@ class MainActivity : Activity() {
         previewRoot.addView(previewContent, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
-        col.addView(previewRoot, LinearLayout.LayoutParams(
+        val previewCard = groupCard()
+        col.addView(previewCard)
+        previewCard.addView(previewRoot, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(196f)
-        ).apply { setMargins(0, dp(6f), 0, dp(6f)) })
+        ).apply { setMargins(0, dp(2f), 0, dp(2f)) })
+        val effectCard = groupCard()
         fun effectSlider(label: String, initial: Int, applyValue: (Int) -> Unit) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -742,16 +893,17 @@ class MainActivity : Activity() {
                 })
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
             row.addView(valueView, LinearLayout.LayoutParams(dp(52f), ViewGroup.LayoutParams.WRAP_CONTENT))
-            col.addView(row)
+            effectCard.addView(row)
         }
         col.addView(title("透明度与毛玻璃（键盘）"))
+        col.addView(effectCard)
         effectSlider("背景透明度", settings.skinBgAlpha) { settings.skinBgAlpha = it.coerceIn(0, 100) }
         effectSlider("背景毛玻璃浓度", settings.skinBgFrost) { settings.skinBgFrost = it.coerceIn(0, 100) }
         effectSlider("按键透明度（最低30%）", settings.skinKeyAlpha) {
             settings.skinKeyAlpha = SkinEffects.effectiveKeyAlphaPct(it)
         }
         effectSlider("按键毛玻璃浓度", settings.skinKeyFrost) { settings.skinKeyFrost = it.coerceIn(0, 100) }
-        col.addView(body(
+        effectCard.addView(caption(
             "背景的透明度/毛玻璃在没有图片或视频背景时对纯色底无可见变化；" +
                 "背景毛玻璃以系统实时模糊（RenderEffect）为主、乳白罩叠加，系统模糊不可用时只剩乳白罩（降级，不假装像素模糊）。" +
                 "按键透明度最低 30%，保证键面文字可读。松手才存盘，旋转/切页回来仍是这份设置。"
@@ -892,10 +1044,13 @@ class MainActivity : Activity() {
             }
             else -> col.addView(body("当前背景：纯色皮肤"))
         }
-        col.addView(button("上传图片背景") { pickSkinMedia(image = true) })
-        col.addView(button("上传视频背景") { pickSkinMedia(image = false) })
+        val bgCard = groupCard()
+        col.addView(bgCard)
+        bgCard.addView(groupLabel("背景媒体"))
+        bgCard.addView(button("上传图片背景") { pickSkinMedia(image = true) })
+        bgCard.addView(button("上传视频背景") { pickSkinMedia(image = false) })
         if (settings.hasSkinBackground) {
-            col.addView(button("移除背景（回到纯色皮肤）") {
+            bgCard.addView(button("移除背景（回到纯色皮肤）") {
                 SkinBgStore.clearAll(this)
                 SkinBgStore.clearPending(this)
                 SkinBgStore.clearPendingImage(this)
@@ -1048,67 +1203,102 @@ class MainActivity : Activity() {
 
         // —— 输入设置页
         col = pageInput
-        col.addView(title("输入设置"))
-        col.addView(switchRow("繁体输入", settings.traditional) {
-            settings.traditional = it; store.saveSettings(settings)
-        })
-        col.addView(switchRow("中文联想（选词后接着联想可接词）", settings.chineseAssoc) {
-            settings.chineseAssoc = it; store.saveSettings(settings)
-        })
-        col.addView(switchRow("游戏小键盘（九键方框，可拖动）", settings.miniKeyboard) {
-            settings.miniKeyboard = it; store.saveSettings(settings)
-        })
-        col.addView(switchRow("按键音效", settings.sound) {
-            settings.sound = it; store.saveSettings(settings)
-        })
-        col.addView(switchRow("振动反馈", settings.vibrate) {
-            settings.vibrate = it; store.saveSettings(settings)
-        })
-        col.addView(switchRow("无痕模式（不学习、不记剪贴板）", settings.incognito) {
-            settings.incognito = it; store.saveSettings(settings)
-        })
-        col.addView(switchRow("按应用记住语言", settings.rememberLangPerApp) {
-            settings.rememberLangPerApp = it; store.saveSettings(settings)
-        })
-        col.addView(body("当前语言：${settings.lang.label}（在键盘上点语言键切换，长按可选）"))
-        col.addView(button("语言切到中文") {
+        col.addView(pageTitle("输入设置"))
+        col.addView(body("打字与候选相关开关都在本页，改完立即存盘；键盘工具箱里也有常用项的快捷开关。"))
+
+        fun switchGroup(labelText: String, rows: List<LinearLayout>): LinearLayout {
+            val card = groupCard()
+            card.addView(groupLabel(labelText))
+            rows.forEachIndexed { idx, row ->
+                if (idx > 0) card.addView(divider())
+                card.addView(row)
+            }
+            return card
+        }
+
+        col.addView(switchGroup("输入", listOf(
+            switchRow("繁体输入", settings.traditional) {
+                settings.traditional = it; store.saveSettings(settings)
+            },
+            switchRow("中文联想（选词后接着联想可接词）", settings.chineseAssoc) {
+                settings.chineseAssoc = it; store.saveSettings(settings)
+            },
+            switchRow("按应用记住语言", settings.rememberLangPerApp) {
+                settings.rememberLangPerApp = it; store.saveSettings(settings)
+            }
+        )))
+        col.addView(switchGroup("反馈", listOf(
+            switchRow("按键音效", settings.sound) {
+                settings.sound = it; store.saveSettings(settings)
+            },
+            switchRow("振动反馈", settings.vibrate) {
+                settings.vibrate = it; store.saveSettings(settings)
+            }
+        )))
+        val gameCard = switchGroup("游戏", listOf(
+            switchRow("游戏小键盘（仅游戏模式下生效，可拖动）", settings.miniKeyboard) {
+                settings.miniKeyboard = it; store.saveSettings(settings)
+            },
+            switchRow("游戏模式（手动开启）", settings.gameMode) {
+                settings.gameMode = it; store.saveSettings(settings)
+            }
+        ))
+        gameCard.addView(caption(
+            "小键盘只在游戏模式下弹出：打开声明为游戏类的 App 时自动生效；" +
+                "认不出的游戏先开「游戏模式」，玩完关掉恢复普通键盘。"
+        ))
+        col.addView(gameCard)
+        col.addView(switchGroup("隐私", listOf(
+            switchRow("无痕模式（不学习、不记剪贴板）", settings.incognito) {
+                settings.incognito = it; store.saveSettings(settings)
+            }
+        )))
+
+        val langCard = groupCard()
+        col.addView(langCard)
+        langCard.addView(groupLabel("语言"))
+        langCard.addView(body("当前语言：${settings.lang.label}（在键盘上点语言键切换，长按可选）"))
+        langCard.addView(button("语言切到中文") {
             settings.lang = Lang.ZH; store.saveSettings(settings); buildUi()
         })
 
-        col.addView(title("模糊音"))
         val f = settings.fuzzy
-        col.addView(switchRow("zh / z 不分", f.zhZ) {
-            settings.fuzzy = settings.fuzzy.copy(zhZ = it); store.saveSettings(settings)
-        })
-        col.addView(switchRow("ch / c 不分", f.chC) {
-            settings.fuzzy = settings.fuzzy.copy(chC = it); store.saveSettings(settings)
-        })
-        col.addView(switchRow("sh / s 不分", f.shS) {
-            settings.fuzzy = settings.fuzzy.copy(shS = it); store.saveSettings(settings)
-        })
-        col.addView(switchRow("n / l 不分", f.nL) {
-            settings.fuzzy = settings.fuzzy.copy(nL = it); store.saveSettings(settings)
-        })
-        col.addView(switchRow("in / ing 不分", f.inIng) {
-            settings.fuzzy = settings.fuzzy.copy(inIng = it); store.saveSettings(settings)
-        })
-        col.addView(switchRow("en / eng 不分", f.enEng) {
-            settings.fuzzy = settings.fuzzy.copy(enEng = it); store.saveSettings(settings)
-        })
-        col.addView(switchRow("an / ang 不分", f.anAng) {
-            settings.fuzzy = settings.fuzzy.copy(anAng = it); store.saveSettings(settings)
-        })
-        col.addView(switchRow("f / h 不分", f.fH) {
-            settings.fuzzy = settings.fuzzy.copy(fH = it); store.saveSettings(settings)
-        })
+        col.addView(switchGroup("模糊音", listOf(
+            switchRow("zh / z 不分", f.zhZ) {
+                settings.fuzzy = settings.fuzzy.copy(zhZ = it); store.saveSettings(settings)
+            },
+            switchRow("ch / c 不分", f.chC) {
+                settings.fuzzy = settings.fuzzy.copy(chC = it); store.saveSettings(settings)
+            },
+            switchRow("sh / s 不分", f.shS) {
+                settings.fuzzy = settings.fuzzy.copy(shS = it); store.saveSettings(settings)
+            },
+            switchRow("n / l 不分", f.nL) {
+                settings.fuzzy = settings.fuzzy.copy(nL = it); store.saveSettings(settings)
+            },
+            switchRow("in / ing 不分", f.inIng) {
+                settings.fuzzy = settings.fuzzy.copy(inIng = it); store.saveSettings(settings)
+            },
+            switchRow("en / eng 不分", f.enEng) {
+                settings.fuzzy = settings.fuzzy.copy(enEng = it); store.saveSettings(settings)
+            },
+            switchRow("an / ang 不分", f.anAng) {
+                settings.fuzzy = settings.fuzzy.copy(anAng = it); store.saveSettings(settings)
+            },
+            switchRow("f / h 不分", f.fH) {
+                settings.fuzzy = settings.fuzzy.copy(fH = it); store.saveSettings(settings)
+            }
+        )))
 
         col = pageLexicon
-        col.addView(title("常用语"))
+        col.addView(pageTitle("常用语"))
         store.phrases().forEach { phrase ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 minimumHeight = dp(52f)
+                background = cardBackground()
+                setPadding(dp(14f), dp(4f), dp(8f), dp(4f))
             }
             row.addView(TextView(this).apply {
                 text = if (phrase.abbr.isNotEmpty()) {
@@ -1121,19 +1311,27 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(Button(this).apply {
                 text = "删"
+                background = cardBackground()
+                setTextColor(0xFFB3261E.toInt())
                 contentDescription = "删除常用语 ${phrase.text}"
                 setOnClickListener {
                     store.savePhrases(store.phrases().filter { it != phrase })
                     buildUi()
                 }
             })
+            row.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, 0, dp(8f)) }
             col.addView(row)
         }
-        val abbrInput = EditText(this).apply { hint = "缩写（可空，如 dz）"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
-        val phraseInput = EditText(this).apply { hint = "常用语内容"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
-        col.addView(abbrInput)
-        col.addView(phraseInput)
-        col.addView(button("添加常用语") {
+        val abbrInput = inputField("缩写（可空，如 dz）")
+        val phraseInput = inputField("常用语内容")
+        val phraseForm = groupCard()
+        col.addView(phraseForm)
+        phraseForm.addView(groupLabel("添加常用语"))
+        phraseForm.addView(abbrInput)
+        phraseForm.addView(phraseInput)
+        phraseForm.addView(button("添加常用语") {
             val text = phraseInput.text.toString().trim()
             if (text.isEmpty()) {
                 toast("先填常用语内容")
@@ -1155,6 +1353,8 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     minimumHeight = dp(52f)
+                    background = cardBackground()
+                    setPadding(dp(14f), dp(4f), dp(8f), dp(4f))
                 }
                 row.addView(TextView(this).apply {
                     text = "$word（$pinyin · $count 次）"
@@ -1165,20 +1365,28 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 row.addView(Button(this).apply {
                     text = "删"
+                background = cardBackground()
+                setTextColor(0xFFB3261E.toInt())
                     contentDescription = "删除词 $word"
                     setOnClickListener {
                         store.deleteWord(word, pinyin)
                         buildUi()
                     }
                 })
-                col.addView(row)
+                row.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, 0, dp(8f)) }
+            col.addView(row)
             }
         }
-        val newWord = EditText(this).apply { hint = "自造词（如人名）"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
-        val newPinyin = EditText(this).apply { hint = "拼音（如 mujin）"; textSize = 15f; applyFont(); setTextColor(ink); background = cardBackground(); minHeight = dp(52f); setPadding(dp(14f), dp(10f), dp(14f), dp(10f)) }
-        col.addView(newWord)
-        col.addView(newPinyin)
-        col.addView(button("添加自造词") {
+        val newWord = inputField("自造词（如人名）")
+        val newPinyin = inputField("拼音（如 mujin）")
+        val wordForm = groupCard()
+        col.addView(wordForm)
+        wordForm.addView(groupLabel("添加自造词"))
+        wordForm.addView(newWord)
+        wordForm.addView(newPinyin)
+        wordForm.addView(button("添加自造词") {
             val w = newWord.text.toString().trim()
             // 与引擎归一口径一致：u:/ü 都写成 v，隔断符号去掉
             val py = newPinyin.text.toString().trim().lowercase()
@@ -1193,12 +1401,14 @@ class MainActivity : Activity() {
         })
 
         col = pageBackup
-        col.addView(title("导入 / 导出"))
-        col.addView(body(
+        col.addView(pageTitle("导入 / 导出"))
+        val ioCard = groupCard()
+        col.addView(ioCard)
+        ioCard.addView(body(
             "可导入搜狗导出的文本词库/短语（每行一个词，或「拼音,词」「缩写=短语」），" +
                 "也可导入舒写自己的备份。导出生成 JSON 备份文件。"
         ))
-        col.addView(button("导入词库 / 短语 / 备份（选文件）") {
+        ioCard.addView(button("导入词库 / 短语 / 备份（选文件）") {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
@@ -1206,7 +1416,7 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQ_IMPORT)
         })
-        col.addView(button("导出备份") {
+        ioCard.addView(button("导出备份") {
             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "application/json"
@@ -1217,37 +1427,60 @@ class MainActivity : Activity() {
         })
 
         col.addView(title("隐私与数据"))
-        col.addView(body(
+        val privacyCard = groupCard()
+        col.addView(privacyCard)
+        privacyCard.addView(body(
             "核心输入离线完成，词库、学习记录、常用语、剪贴板只存在本机。" +
                 "密码等敏感输入框不学习；无痕模式下不学习、不记剪贴板。" +
                 "剪贴板历史自动过滤验证码等敏感内容，未固定的 7 天过期。"
         ))
-        col.addView(button("清除学习记录") {
+        privacyCard.addView(button("清除学习记录") {
             store.clearLearning(); toast("学习记录已清除"); buildUi()
         })
-        col.addView(button("清除剪贴板历史") {
+        privacyCard.addView(button("清除剪贴板历史") {
             store.clearClipboard(); toast("剪贴板历史已清除")
         })
-        col.addView(button("清除全部本地数据") {
+        privacyCard.addView(dangerButton("清除全部本地数据") {
             store.clearAll(); toast("全部本地数据已清除"); buildUi()
         })
 
         col = pageAbout
-        col.addView(title("帮助与反馈"))
-        col.addView(body(
+        col.addView(pageTitle("帮助与反馈"))
+        col.addView(title("怎么用"))
+        val helpCard = groupCard()
+        col.addView(helpCard)
+        helpCard.addView(body(
             "键盘最左边是工具箱：键盘调节、抬高、单手、夜间、繁体、皮肤、" +
-                "定制工具栏都在里面，更多设置在最后。右上角 ⌄ 关闭键盘；" +
-                "候选栏右侧展开图标看全部候选；组字拼音可点某段改拼音；" +
-                "长按空格语音输入，空格左右滑动移光标；" +
-                "长按候选词可置顶、降权、删词；长按中/英键可选语言。\n" +
-                "问题与建议：github.com/zilo1002/ShuxieInput-method. 的 Issues。"
+                "定制工具栏都在里面，更多设置在最后。"
         ))
-        col.addView(body("当前版本：${versionName()}"))
-        col.addView(body(
+        helpCard.addView(body(
+            "右上角 ⌄ 关闭键盘；候选栏右侧展开图标看全部候选；组字拼音可点某段改拼音。"
+        ))
+        helpCard.addView(body(
+            "长按空格语音输入，空格左右滑动移光标；" +
+                "长按候选词可置顶、降权、删词；长按中/英键可选语言。"
+        ))
+        helpCard.addView(caption("问题与建议：github.com/zilo1002/ShuxieInput-method. 的 Issues。"))
+        col.addView(title("键盘种类"))
+        val kbCard = groupCard()
+        col.addView(kbCard)
+        kbCard.addView(body(
             "五种键盘（双拼/笔画/五笔/半屏手写/全屏手写）在键盘选择面板里切换：" +
                 "双拼为小鹤方案；笔画按笔顺查字；五笔为86码表；手写为模板识别常用字。"
         ))
+        col.addView(caption("当前版本：${versionName()}"))
 
+        // 内容列宽封顶居中：宽屏/横屏不把每一行拉满到屏幕两边（0.1.3.5 重排）
+        pagesCol.layoutParams = FrameLayout.LayoutParams(
+            dp(
+                AppLayout.contentWidthDp(
+                    resources.displayMetrics.widthPixels /
+                        resources.displayMetrics.density
+                )
+            ),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.CENTER_HORIZONTAL
+        )
         scroll.addView(pagesCol)
         outer.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -1261,6 +1494,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(AppTabs.CONTAINER_HEIGHT_DP)
             )
+            setBackgroundColor(paper)
         }
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1276,10 +1510,10 @@ class MainActivity : Activity() {
             val tab = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = android.view.Gravity.CENTER_HORIZONTAL
-                setPadding(0, dp(5f), 0, 0)
+                setPadding(0, dp(9f), 0, 0)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    val r = dp(10f).toFloat()
+                    val r = dp(14f).toFloat()
                     cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
                     setColor(AppTabs.COLORS[idx])
                 }
@@ -1287,18 +1521,9 @@ class MainActivity : Activity() {
                 contentDescription = "切换到$label"
                 setOnClickListener { currentTab = idx; showTab() }
             }
-            tab.addView(View(this).apply {
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(2f).toFloat()
-                    setColor(0x6638322A)
-                }
-            }, LinearLayout.LayoutParams(dp(16f), dp(2.5f)).apply {
-                gravity = android.view.Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(3f)
-            })
             tab.addView(TextView(this).apply {
                 text = AppTabs.ICONS[idx]
-                textSize = 18f
+                textSize = 20f
                 applyFont(medium = idx == currentTab)
                 setTextColor(0xFF38322A.toInt())
                 gravity = android.view.Gravity.CENTER
@@ -1309,7 +1534,7 @@ class MainActivity : Activity() {
             ))
             val labelView = TextView(this).apply {
                 text = AppTabs.DISPLAY_LABELS[idx]
-                textSize = 10.5f
+                textSize = 11.5f
                 applyFont(medium = idx == currentTab)
                 setTextColor(0xFF38322A.toInt())
                 gravity = android.view.Gravity.CENTER
@@ -1328,6 +1553,7 @@ class MainActivity : Activity() {
         }
         tabButtons = tabLabelViews
         tabContainers = tabViews
+        outer.addView(tabContainer)
         outer.addView(tabContainer)
         showTab()
         setContentView(outer)

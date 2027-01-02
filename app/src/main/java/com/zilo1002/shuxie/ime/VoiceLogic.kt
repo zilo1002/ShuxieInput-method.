@@ -1,9 +1,9 @@
 package com.zilo1002.shuxie.ime
 
 /**
- * 语音输入纯逻辑（可单元测试）：语言标签与系统识别错误码文案。
- * 识别走安卓系统 SpeechRecognizer 服务，优先离线；
- * 是否真离线取决于设备上的识别服务，可能联网，README 隐私一节已说明。
+ * 语音输入纯逻辑（可单元测试）：语言标签、错误码文案与电平/重试判定。
+ * 识别走安卓系统 SpeechRecognizer 服务：设备有端上识别才用端上（真离线），没有走系统在线，不硬塞离线优先；
+ * 无服务/无权限/失败都如实提示；在线识别可能联网，README 隐私一节已说明。
  */
 object VoiceLogic {
 
@@ -15,6 +15,27 @@ object VoiceLogic {
         "KO" -> "ko-KR"
         else -> "zh-CN"
     }
+
+    /** 音量电平 0..5：系统 RMS 约 -2..10dB，线性映射，越界钳死。 */
+    fun meterLevel(rmsDb: Float): Int =
+        ((rmsDb + 2f) / 2.4f).toInt().coerceIn(0, 5)
+
+    /** 电平条文字（真实音量驱动，不再按时长假动画）。 */
+    fun meterText(level: Int): String {
+        val filled = level.coerceIn(0, 5)
+        return (0 until 5).joinToString("") { if (it < filled) "▇" else "▁" }
+    }
+
+    /** 网络类错误码（1 网络超时 / 2 网络 / 4 服务错误 / 11 服务器断开）。 */
+    fun isNetworkError(code: Int): Boolean = code == 1 || code == 2 || code == 4 || code == 11
+
+    /** 端上识别失败后是否改用在线识别器再试一次：仅端上首试、非完成态、网络类错误。 */
+    fun shouldRetryOnline(
+        code: Int, alreadyRetried: Boolean, finishing: Boolean, usedOnDevice: Boolean
+    ): Boolean = usedOnDevice && !alreadyRetried && !finishing && isNetworkError(code)
+
+    /** 是否优先离线：只有设备真有端上识别时才优先离线，在线默认不硬塞离线优先。 */
+    fun preferOffline(usedOnDevice: Boolean): Boolean = usedOnDevice
 
     /** SpeechRecognizer.ERROR_* 错误码 -> 用户能看懂的提示。 */
     fun errorMessage(code: Int): String = when (code) {

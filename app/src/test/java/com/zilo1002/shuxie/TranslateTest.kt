@@ -209,7 +209,8 @@ class TranslateTest {
             // 其它面板不锁定；旧 TRANSLATE 面板名已取消（细条不是面板），同理不锁定
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("TOOLBOX", false, false, scale))
             assertEquals(nine, KeyboardGeometry.pinnedAreaHeightDp("LANG", false, false, scale)!!, 0.001f)
-            assertNull(KeyboardGeometry.pinnedAreaHeightDp("VOICE", false, false, scale))
+            // 语音面板钉九键总高（0.1.3.5：面板严格留在键盘区内，不再撑出范围）
+            assertEquals(nine, KeyboardGeometry.pinnedAreaHeightDp("VOICE", false, false, scale)!!, 0.001f)
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("TRANSLATE", false, false, scale))
         }
         // scale=1 时就是四行键高加行距：52*4 + 5*4 = 228

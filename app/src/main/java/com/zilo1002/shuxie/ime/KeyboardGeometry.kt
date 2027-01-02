@@ -67,7 +67,8 @@ object KeyboardGeometry {
      *   键盘，主键盘区即九键总高，细条只加在候选栏上方一行，不撑键盘区；
      * - SYMBOLS（符号面板）：同为九键总高（面板内网格滚动）；
      * - 语言选择面板与符号面板一样，固定九键总高并在内部滚动；
-     * - 其余面板（工具箱/常用语/表情/键盘选择/语音/调节等）：null，
+     * - 语音面板（0.1.3.5 真机反馈「超出了键盘范围」）：同样固定九键总高，临时文字在面板内滚动区里滚，不把键盘窗口撑高；
+     * - 其余面板（工具箱/常用语/表情/键盘选择/调节等）：null，
      *   保持各自既有高度（调节面板下方还要露真键盘预览）；
      * - 手写半屏/全屏：null。全屏手写按定义是输入法窗口内的大书写区，
      *   半屏为书写区+候选条+底行，均不在本次锁定清单内。
@@ -80,11 +81,11 @@ object KeyboardGeometry {
         landscape: Boolean = false,
         screenHeightDp: Float = 0f
     ): Float? {
-        // 横屏：钉高清单不变（NONE/SYMBOLS/LANG），只是把九键总高钳进横屏
+        // 横屏：钉高清单不变（NONE/SYMBOLS/LANG/VOICE），只是把九键总高钳进横屏
         // 可用预算（见 landscapePinnedHeightDp）；调节面板横屏同样钳预算，
         // 避免预览键盘把底行推出屏幕。竖屏（默认参）逐字保持原口径。
         val pinned: Float? = when {
-            panelName == "SYMBOLS" || panelName == "LANG" -> nineTotalDp(scale)
+            panelName == "SYMBOLS" || panelName == "LANG" || panelName == "VOICE" -> nineTotalDp(scale)
             panelName != "NONE" -> null
             handwriting -> null
             else -> nineTotalDp(scale)
@@ -255,16 +256,49 @@ object FullKeyboardLayout {
 
 /**
  * 游戏小悬浮键盘（0.1.3.4）几何（纯逻辑）：只决定方框尺寸/是否启用/拖拽钳位，
+ * 0.1.3.5 加游戏门槛：小键盘只在游戏模式（手动开或宿主声明游戏类别）时生效，非游戏场景回落普通键盘。
  * 键位本身复用九键/笔画原 builder（没有第二套布局）。
  * 系统页面的限制：输入法视图不能离开系统 IME 窗口，本方框是窗口内
  * 可拖动缩小版，拖拽范围限键盘区内部；报告按此口径如实写，不冒充全屏悬浮。
  */
 object MiniKeyboardLogic {
-    /** 顶条拖拽把手高（dp），不占键区。 */
-    const val HANDLE_DP: Float = 28f
+    /** 方框上方 pill 条高（dp）：组字区 + 「展开」+ 拖动把手，照参考视频形态。 */
+    const val PILL_DP: Float = 34f
 
-    fun useMini(miniOn: Boolean, panelNone: Boolean, nineOrStroke: Boolean): Boolean =
-        miniOn && panelNone && nineOrStroke
+    /** 游戏是否激活：手动「游戏模式」开，或宿主 App 声明了 GAME 类别。 */
+    fun gameActive(manualGameMode: Boolean, hostIsGame: Boolean): Boolean =
+        manualGameMode || hostIsGame
+
+    fun useMini(
+        miniOn: Boolean, gameActive: Boolean, suspended: Boolean,
+        panelNone: Boolean, nineOrStroke: Boolean
+    ): Boolean = miniOn && gameActive && !suspended && panelNone && nineOrStroke
+
+    /** 面板小方块版（工具箱/表情/符号/语言）：游戏门槛同上，只是不要求面板为空。 */
+    fun useMiniPanel(
+        miniOn: Boolean, gameActive: Boolean, suspended: Boolean, nineOrStrokeMode: Boolean
+    ): Boolean = miniOn && gameActive && !suspended && nineOrStrokeMode
+
+    /** 展开后恢复小键盘的入口可见条件（挂起中且门槛仍成立、当前是九键/笔画页）。 */
+    fun canRestoreMini(
+        miniOn: Boolean, gameActive: Boolean, suspended: Boolean,
+        panelNone: Boolean, nineOrStroke: Boolean
+    ): Boolean = miniOn && gameActive && suspended && panelNone && nineOrStroke
+
+    /** 工具箱开/关小键盘后的提示文案（照视频口径：开启明说仅游戏模式生效）。 */
+    fun miniToast(enabledNow: Boolean, gameActive: Boolean): String = when {
+        !enabledNow -> "游戏小键盘已关闭"
+        gameActive -> "游戏小键盘已开启，仅在游戏模式下生效"
+        else -> "游戏小键盘只在游戏模式下生效：先打开「游戏模式」，或打开声明为游戏的 App 后再用"
+    }
+
+    /** 开启小键盘时不在游戏模式的提示文案；其余情况 null（不打扰）。 */
+    fun miniToggleHint(miniOn: Boolean, gameActive: Boolean): String? =
+        if (miniOn && !gameActive) {
+            "游戏小键盘只在游戏模式下生效：先在工具箱打开「游戏模式」，或打开声明为游戏的 App 后再用"
+        } else {
+            null
+        }
 
     /** 方框宽：小屏按屏宽 72%、封顶 260dp、保底 180dp（窄大屏都适配）。 */
     fun sizeDp(screenWidthDp: Float): Float {
@@ -272,9 +306,9 @@ object MiniKeyboardLogic {
         return minOf(byScreen, 260f)
     }
 
-    /** 方框总高 = 把手 + 九键四行总高（与正常九键同高口径）+ 上下边距。 */
+    /** 方框总高 = pill 条 + 九键四行总高（与正常九键同高口径）+ 上下边距。 */
     fun heightDp(keyHeightScale: Float): Float =
-        HANDLE_DP + KeyboardGeometry.nineTotalDp(keyHeightScale) + 6f
+        PILL_DP + KeyboardGeometry.nineTotalDp(keyHeightScale) + 6f
 
     /** 拖拽偏移钳位（像素）：方框始终整块留在键盘区内，负值钳 0。 */
     fun clampOffsetPx(
