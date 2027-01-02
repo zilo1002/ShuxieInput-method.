@@ -10,6 +10,7 @@
 | `app/src/main/assets/syllables.txt` | 合法拼音音节表 | 同上 pinyin-data 读音去重 | MIT |
 | `app/src/main/assets/boost.tsv` | 人名/口语/专业词/多音常用字加权 | 本项目手工整理 | Apache-2.0 |
 | `app/src/main/assets/boost.tsv`（末尾三条） | 爬虫词库种子词条：桂枝汤/长恨歌/阿胶（正确读音加权） | 爬虫脚本 lexicon_suite.py 的种子条目（polyphone_overrides.json），经 `tools/import_crawler_lexicon.py` 转换；完整爬虫产出（jin_lexicon.simp.dict.yaml / merged_lexicon.csv / lexicon_state.json）用同一脚本批量导入，不引入 rime-ice 词表 | 本项目手工整理，Apache-2.0（种子词条本身）|
+| `app/src/main/assets/boost.tsv`（0.1.2.8 追加 402 条） | 中文维基 50 篇真跑抓取后严格过滤的新词（词/读音/语料相对权重） | 本项目爬虫管线 `tools/crawler/`（lexicon_suite 抓取 + jieba 分词/新词发现 + `filter_crawl_output.py` 后过滤 + `tools/import_crawler_lexicon.py` 转换）；种子见 `tools/crawler/seeds_zh_wiki.txt`，规则与逐项丢弃数见该目录 README。维基正文 CC BY-SA 4.0，词表为派生事实列表 | Apache-2.0（本项目整理部分；来源说明见 `tools/crawler/README.md`） |
 | `app/src/main/assets/words-en.tsv`、`words-de.tsv` | 英文/德文联想词表（前 8000） | [FrequencyWords](https://github.com/hermitdave/FrequencyWords) 2018 词频 | CC BY-SA 4.0（数据文件本身遵循该许可，署名见此表） |
 | `app/src/main/assets/s2t.txt` | 简体→繁体字级映射 | [OpenCC](https://github.com/BYVoid/OpenCC) STCharacters | Apache-2.0 |
 | 表情数据（代码内 `EmojiData.kt`） | 表情/颜文字 | Unicode 表情字符本身（系统字体渲染）+ 本项目整理分类 | Apache-2.0（字符本身无图片授权问题） |
@@ -29,10 +30,12 @@ Apache-2.0 开源仓库属于侵权，因此不接入。
 - **CC-CEDICT**（CC BY-SA 4.0，125714 条，带正确拼音含多音字与儿化）：
   已接入，派生条目单独放 `cedict.tsv` 隔离许可、署名见上表。
 - **mozillazg/phrase-pinyin-data / pinyin-data**（MIT）：已接入补正。
-- **jieba**（MIT）：原词库词频来源，继续使用。
-- **THUOCL 清华开放中文词库**（MIT，领域词表带文档频率、无拼音）：
-  许可可用，但无拼音字段、需自行注音易引入多音字错误，本版未接入，
-  后续可作领域词补充评估。
+- **jieba**（MIT，Copyright (c) 2013 Sun Junyi）：原词库词频来源，继续使用。0.1.2.8 另评估其 dict.txt 全量（349046 条）与现有词库重叠：已有 109691、缺口 227540；按「全字唯一读音 / 短语词典逐字核对」可可靠给拼音的分别为 80388 / 14770 条，但词频 ≥10 的安全子集仅约 4663 条且多为年代人名/机构全称/生僻长词，实用性未验证，本批未批量导入（见 tools/crawler/README.md）。
+- **THUOCL 清华开放中文词库**（领域词表带文档频率、无拼音）：0.1.2.8 实测评估（11 文件共 156289 词，
+  与现有词库并集已有约 19518、缺口 136971、全字唯一读音可给拼音 32390 条，抽样多为地名/人名/物种名长尾）。
+  许可口径有歧义：GitHub 仓库 LICENSE 为 MIT（Copyright (c) 2018 THUNLP）、官网简介称可用于研究与商业，
+  但官网个人信息页另有「商用请发邮件洽谈技术许可」一句；且无拼音、自行注音易引入多音字错误。
+  本版只做本地评估计数、不捆入不导入，待许可口径确认后再议（见 tools/crawler/README.md）。
 - **Rime 词库（如 luna_pinyin）**：多为 LGPL/GPL 系许可，与本仓库
   Apache-2.0 + 数据隔离策略不合，未接入。（例外：五笔 86 码表见下节，
   单独隔离为数据文件并署名。）
@@ -61,4 +64,4 @@ Apache-2.0 开源仓库属于侵权，因此不接入。
   （横竖撇捺折），个别笔画可能判错，由查询端频率加权模糊排序与通配位
   兜底（0.1.2.4 起）；手写模板只含词库频率最高的约 1500 个单字。
 
-- **Rime 主词典 `rime/my_keyboard.dict.yaml`**：只给 Rime 用户的接线文件（import_tables 引 cn_dicts/8105、cn_dicts/base、jin_lexicon.simp），不含词条数据。cn_dicts 须自备自 rime-ice，属 GPL，**不捆进本仓库**；`rime/jin_lexicon.simp.dict.yaml` 是爬虫产出的种子三条，格式与 lexicon_suite 的 export_rime_dictionaries 一致。
+- **Rime 主词典 `rime/my_keyboard.dict.yaml`**：只给 Rime 用户的接线文件（import_tables 引 cn_dicts/8105、cn_dicts/base、jin_lexicon.simp），不含词条数据。cn_dicts 须自备自 rime-ice，属 GPL，**不捆进本仓库**；`rime/jin_lexicon.simp.dict.yaml` 自 0.1.2.8 起是爬虫真跑过滤后的导入集（402 键，文件头注明来源/过滤规则）；0.1.2.7 的手工种子三条已在 `boost.tsv` 中，不在此重复。格式仍为 lexicon_suite export_rime_dictionaries 的行格式。

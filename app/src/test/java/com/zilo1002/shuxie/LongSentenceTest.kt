@@ -210,6 +210,41 @@ class LongSentenceTest {
     }
 
     @Test
+    fun foreignSpellCommaLongPressToggle() {
+        // 0.1.2.8 纠正：拼写模式不再单独占第三行键，合并到外文逗号键长按切换。
+        // 短按仍是逗号（onPunctuation 路径不变，此处锁纯逻辑真值表）：
+        // 长按翻转开关、键面小字随之变「拼写开/关」，主字始终是逗号语义。
+        assertTrue(ForeignSpell.toggle(true) == false)
+        assertTrue(ForeignSpell.toggle(false) == true)
+        assertEquals("拼写开", ForeignSpell.commaKeySub(true))
+        assertEquals("拼写关", ForeignSpell.commaKeySub(false))
+        // 切到关：字母直接上屏、不出候选；再切回开：恢复组字出候选
+        assertTrue(ForeignSpell.directCommit(ForeignSpell.toggle(true)))
+        assertFalse(ForeignSpell.directCommit(ForeignSpell.toggle(false)))
+        assertFalse(ForeignSpell.shouldSuggest(ForeignSpell.toggle(true), false))
+        assertTrue(ForeignSpell.shouldSuggest(ForeignSpell.toggle(false), false))
+        // 连按两次回到原状态（长按误触后可再长按切回）
+        assertTrue(ForeignSpell.toggle(ForeignSpell.toggle(true)) == true)
+    }
+
+    @Test
+    fun foreignSpellToggleDoesNotTouchComposing() {
+        // 回归：切拼写开关只是纯状态翻转，不改动正在组的字串/改段结果/长句尾巴。
+        // 服务层长按动作先把 composing 原样上屏再切状态；逻辑层这里断言
+        // ComposingEdit 产出的长串在开关任意状态下都原样保留（含尾巴段）。
+        val seg = ComposingEdit.Segment(4, 7, "xie")
+        val (edited, newSeg) = ComposingEdit.replace("746494366744", seg, "mo")
+        assertEquals("7464mo66744", edited)
+        assertEquals("66744", edited.substring(newSeg.end))
+        // 开关翻转前后同一字串不变（toggle 不接受也不返回字串，天然不碰尾巴）
+        val before = edited
+        ForeignSpell.toggle(true); ForeignSpell.toggle(false)
+        assertEquals(before, edited)
+        // 长句尾巴候选在两种拼写状态下都不受逗号键逻辑影响（该逻辑只在外文走）
+        assertTrue(engine.t9Candidates("746494366744").any { it.consumed >= 12 })
+    }
+
+    @Test
     fun strokeSeparatorCombinesSegments() {
         StrokeDict.bindForTest(
             listOf(

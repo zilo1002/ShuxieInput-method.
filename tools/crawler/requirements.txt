@@ -1,0 +1,6 @@
+httpx
+beautifulsoup4
+pypinyin
+pytest
+opencc-python-reimplemented
+jieba

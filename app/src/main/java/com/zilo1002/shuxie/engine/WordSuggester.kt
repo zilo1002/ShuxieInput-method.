@@ -48,6 +48,16 @@ object ForeignSpell {
     /** 开且宿主允许建议时才出拼写候选。 */
     fun shouldSuggest(spellOn: Boolean, noSuggestions: Boolean): Boolean =
         spellOn && !noSuggestions
+
+    /** 拼写模式与逗号合在同一个键上：长按逗号键切换开/关（纯逻辑）。 */
+    fun toggle(spellOn: Boolean): Boolean = !spellOn
+
+    /**
+     * 逗号键面小字状态：不另加键、不占第三行格子，主字仍是逗号，
+     * 小字只标当前拼写状态（如「拼写开」），让用户看得出开关。
+     */
+    fun commaKeySub(spellOn: Boolean): String =
+        if (spellOn) "拼写开" else "拼写关"
 }
 
 /** 简体 -> 繁体（字级映射，数据来源 OpenCC，Apache-2.0）。 */

@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.7 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.8 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.7 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.8 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.7）：
+按实际代码核实（0.1.2.8）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -187,7 +187,14 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.7 的下一版是 0.1.2.8）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.8 的下一版是 0.1.2.9）。
+
+### [0.1.2.8] — 2027-01-02
+
+- 纠正：拼写模式位置改对——撤掉外文键盘第三行单独的「拼写」键（字母恢复整宽正常布局），拼写模式与逗号合并到同一个键：英文/德文底行逗号键短按照常打逗号，长按切换拼写开/关，键面小字标「拼写开 / 拼写关」、切换时 Toast 复核当前状态，切换前正在组的外文字符串原样上屏不丢字；双拼/五笔/日韩维持原样。回归测试覆盖：长按切换真值表与键面状态、开关下组字出候选/直接上屏的行为切换、改段与长句尾巴不被破坏
+- 新增：爬虫真跑入词——50 篇中文维基文章（种子见 tools/crawler/seeds_zh_wiki.txt）经 lexicon_suite 抓取（内置 robots/限速/同源/大小上限）、jieba 分词 + PMI/熵新词发现得到 6896 条简体词条，再严格后过滤（舒写已有词、长度 2–6 外、首尾功能字、原始命中 <5、含多音字且短语词典核对不上者全丢）留 402 条真新词转入 boost.tsv；rime/jin_lexicon.simp.dict.yaml 同步为过滤后导入集，爬虫源码（附 OpenCC 配置名兼容修复）、种子、过滤脚本归档在 tools/crawler/
+- 评估未导入：jieba 词典与 THUOCL 都无拼音字段，按「全字唯一读音 / 短语词典逐字核对」算清可安全给拼音数（jieba 80388+14770 条、THUOCL 32390 条），但低频长尾词多、THUOCL 许可口径有歧义，本批不批量灌、只留评估结论（见 docs/DATA_SOURCES.md 与 tools/crawler/README.md）；舒写仍是自研 Kotlin 拼音引擎，不换 librime
+- 说明：debug 测试构建，未经真机验证（长按逗号切拼写、新词候选位置均待真机复测）
 
 ### [0.1.2.7] — 2027-01-02
 
@@ -410,7 +417,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.7 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.8 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -458,7 +465,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.7 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.8 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -478,7 +485,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.7):
+Verified against the actual code (0.1.2.8):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -533,7 +540,14 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.7 is 0.1.2.8).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.8 is 0.1.2.9).
+
+### [0.1.2.8] — 2027-01-02
+
+- Corrected: spelling-mode placement — the standalone 拼写 key in the third letter row of the foreign keyboards is removed (letters return to full width), and spelling mode now shares the comma key: on English/German the bottom-row comma key taps as a normal comma and long-presses to toggle spelling on/off, with a small 拼写开/拼写关 state label on the key and a Toast confirming the state; any in-progress foreign composition is committed verbatim first so no characters are lost. Double-pinyin/Wubi/Japanese/Korean are unchanged. Regression tests cover the long-press toggle truth table and key label, compose-vs-direct-commit behaviour per state, and segment editing / long-sentence tails staying intact
+- New: the crawler actually ran — 50 Chinese Wikipedia articles (seeds in tools/crawler/seeds_zh_wiki.txt) crawled by lexicon_suite (built-in robots/rate-limit/same-scope/size caps), segmented with jieba plus PMI/entropy new-word discovery (6896 simplified entries), then strictly post-filtered (already-in-lexicon words, outside length 2–6, edge function characters, raw hits < 5, and polyphonic words whose readings no phrase dictionary confirms are all dropped) down to 402 genuinely new words imported into boost.tsv; rime/jin_lexicon.simp.dict.yaml is updated to the filtered import set, and the crawler source (with an OpenCC config-name compatibility fix), seeds and filter script are archived in tools/crawler/
+- Evaluated, not imported: neither jieba's dictionary nor THUOCL carries pinyin, so counts were computed under a strict rule (every character unambiguous, or phrase-dictionary-confirmed: jieba 80388+14770, THUOCL 32390) — but the safe subsets are mostly low-frequency long-tail words and THUOCL's licence wording is ambiguous, so this release bulk-imports neither and only records the evaluation (see docs/DATA_SOURCES.md and tools/crawler/README.md). Shuxie stays on its own Kotlin pinyin engine; no librime migration
+- Note: debug test build, not yet verified on a real device (long-press-comma spelling toggle and new-word candidate positions await on-device retesting)
 
 ### [0.1.2.6] — 2027-01-02
 

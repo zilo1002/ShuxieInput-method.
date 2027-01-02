@@ -1,17 +1,423 @@
-# jin_lexicon.simp —— 爬虫词库（简体），由 lexicon_suite.py 的 export_rime_dictionaries 逻辑生成
-#（dict_name=jin_lexicon，script_mode=both 时简体文件的真实输出名即本名）。
-# 当前三条是爬虫.zip 里唯一的现成词条：polyphone_overrides.json 的简体条目
-#（桂枝汤 / 长恨歌 / 阿胶；長恨歌为繁体同词不另计），权重 9000/6000/6000 为手工种子权重，
-#不是爬取词频——zip 里没有爬取产出的数据文件。真正跑爬虫后用 run_pipeline 重新生成本文件
-#（同时产 jin_lexicon.trad.dict.yaml、merged_lexicon.csv、lexicon_state.json），再用
-#tools/import_crawler_lexicon.py 转进舒写原生词库。
+# jin_lexicon.simp —— 爬虫词库（简体），2027-01-02 真跑产出（0.1.2.8）。
+# 来源：中文维基百科 50 篇文章（智能手机/人工智能/中医/长恨歌/红楼梦/量子力学/火锅 等，
+# 种子见 tools/crawler/seeds_zh_wiki.txt），lexicon_suite.run_pipeline 抓取（内置 robots/限速/
+# 同源范围/2MB 上限），jieba 分词 + PMI/熵新词发现（tools/crawler/new_words.py）。
+# ⚠️ 本文件是过滤后的导入集，不是 6900 条原始抓取全量：原始 merged_lexicon.csv 里繁体词
+# 多（已知词过滤是按简体做的，繁体变体漏过），故再以 tools/crawler/filter_crawl_output.py
+# 严格后过滤：舒写现有词库已有词全丢（1435 条）、词长 2–6、首尾功能字丢（369）、
+# 原始命中 <5 丢（3690）、含多音字且 pypinyin 短语词典核对不上丢（851）、音节不合法丢。
+# 留 432 行（去重后 402 个词条键），全部经 tools/import_crawler_lexicon.py 转入
+# assets/boost.tsv（402 条新词）。多音字只留两类：全字唯一读音（420 条）或 pypinyin
+# 短语词典逐字核对通过（12 条）。
+# 0.1.2.7 的手工种子三条（桂枝汤/长恨歌/阿胶）已在 boost.tsv 中（爬虫种子权重，非本次抓取），
+# 因属现有词被本过滤排除，不在本文件重复列。
+# 维基百科正文 CC BY-SA 4.0；本词表为词/读音/相对词频的派生事实列表，用时保留来源说明。
 # Rime dictionary (simplified)
 ---
 name: jin_lexicon.simp
-version: "2027.01"
+version: "0.1.2.8"
 sort: by_weight
 use_preset_vocabulary: false
 ...
-长恨歌	chang hen ge	9000
-桂枝汤	gui zhi tang	6000
-阿胶	e jiao	6000
+十回	shi hui	7921
+黛玉	dai yu	7759
+玄宗	xuan zong	7289
+日本语	ri ben yu	7053
+世界上	shi jie shang	6941
+量子态	liang zi tai	6903
+宝钗	bao chai	6696
+过程中	guo cheng zhong	6511
+每一	mei yi	6511
+监督学习	jian du xue xi	6305
+高鹗	gao e	6249
+武帝	wu di	6192
+智慧型	zhi hui xing	6133
+环食	huan shi	6072
+弗里	fu li	6072
+代医学	dai yi xue	6072
+周汝昌	zhou ru chang	6009
+较高	jiao gao	5876
+后四十回	hou si shi hui	5876
+情况下	qing kuang xia	5805
+脂砚斋	zhi yan zhai	5731
+火山喷发	huo shan pen fa	5731
+八十回	ba shi hui	5655
+黄河水	huang he shui	5575
+闽东语	min dong yu	5575
+维基文库	wei ji wen ku	5575
+心武	xin wu	5575
+云端运算	yun duan yun suan	5491
+较低	jiao di	5403
+现代医学	xian dai yi xue	5403
+中医师	zhong yi shi	5403
+沿海诸河	yan hai zhu he	5311
+学主题	xue zhu ti	5311
+十二回	shi er hui	5311
+高通胀	gao tong zhang	5214
+脂批	zhi pi	5214
+汉医	han yi	5214
+庚辰本	geng chen ben	5214
+孟德	meng de	5214
+桥街道	qiao jie dao	5111
+十九回	shi jiu hui	5111
+再加	zai jia	5111
+索隐	suo yin	5001
+第九十	di jiu shi	5001
+现实世界	xian shi shi jie	5001
+发展出	fa zhan chu	5001
+十八回	shi ba hui	5001
+十三回	shi san hui	5001
+十七回	shi qi hui	5001
+十一回	shi yi hui	5001
+京班	jing ban	5001
+中国象棋	zhong guo xiang qi	5001
+较多	jiao duo	4885
+程高本后	cheng gao ben hou	4885
+热带气旋	re dai qi xuan	4885
+火山碎屑	huo shan sui xie	4885
+沃尔	wo er	4885
+学习算法	xue xi suan fa	4885
+学习理论	xue xi li lun	4885
+妙玉	miao yu	4885
+较少	jiao shao	4761
+第八十	di ba shi	4761
+程伟元	cheng wei yuan	4761
+神魔	shen mo	4761
+火山锥	huo shan zhui	4761
+来源请求	lai yuan qing qiu	4761
+黄河源	huang he yuan	4628
+第五十	di wu shi	4628
+程甲本	cheng jia ben	4628
+李世	li shi	4628
+文物保护	wen wu bao hu	4628
+安街道	an jie dao	4628
+学理论	xue li lun	4628
+姜维	jiang wei	4628
+国政府	guo zheng fu	4628
+集动画	ji dong hua	4484
+较小	jiao xiao	4484
+袭人	xi ren	4484
+血管病	xue guan bing	4484
+第七十	di qi shi	4484
+版本中	ban ben zhong	4484
+替代医学	ti dai yi xue	4484
+教教	jiao jiao	4484
+姜夔	jiang kui	4484
+基因流	ji yin liu	4484
+十五回	shi wu hui	4484
+凌日	ling ri	4484
+中医理论	zhong yi li lun	4484
+世纪初	shi ji chu	4484
+阳街道	yang jie dao	4327
+阳县	yang xian	4327
+计算出	ji suan chu	4327
+脂本	zhi ben	4327
+聚类	ju lei	4327
+章回	zhang hui	4327
+煎煮	jian zhu	4327
+火山渣	huo shan zha	4327
+汉医学	han yi xue	4327
+氨酸	an suan	4327
+本征态	ben zheng tai	4327
+时发生	shi fa sheng	4327
+心殿	xin dian	4327
+十四回	shi si hui	4327
+兴街道	xing jie dao	4327
+黑山峡	hei shan xia	4155
+针灸师	zhen jiu shi	4155
+轴子	zhou zi	4155
+计算环境	ji suan huan jing	4155
+表现出	biao xian chu	4155
+药用植物	yao yong zhi wu	4155
+破火山口	po huo shan kou	4155
+看到日	kan dao ri	4155
+理器	li qi	4155
+煮成	zhu cheng	4155
+正源	zheng yuan	4155
+模式识别	mo shi shi bie	4155
+文华殿	wen hua dian	4155
+故名	gu ming	4155
+托克	tuo ke	4155
+战国时	zhan guo shi	4155
+德堂	de tang	4155
+布鲁	bu lu	4155
+奶泡	nai pao	4155
+国文学	guo wen xue	4155
+四川在线	si chuan zai xian	4155
+喷出物	pen chu wu	4155
+后蜀	hou shu	4155
+后再	hou zai	4155
+十二钗	shi er chai	4155
+判词	pan ci	4155
+兵类	bing lei	4155
+全国第	quan guo di	4155
+中药师	zhong yao shi	4155
+龙镇	long zhen	3966
+黄河鱼类	huang he yu lei	3966
+黄河源头	huang he yuan tou	3966
+马尔	ma er	3966
+面阔	mian kuo	3966
+针灸执照	zhen jiu zhi zhao	3966
+释放出	shi fang chu	3966
+词风	ci feng	3966
+认知科学	ren zhi ke xue	3966
+街街道	jie jie dao	3966
+蜀郡	shu jun	3966
+葬花	zang hua	3966
+荣府	rong fu	3966
+航道水深	hang dao shui shen	3966
+航空枢纽	hang kong shu niu	3966
+紫微星垣	zi wei xing yuan	3966
+紫微星	zi wei xing	3966
+真君	zhen jun	3966
+玄德	xuan de	3966
+猪骨	zhu gu	3966
+潇湘馆	xiao xiang guan	3966
+演出中	yan chu zhong	3966
+泉街道	quan jie dao	3966
+木河	mu he	3966
+文化景观	wen hua jing guan	3966
+推导出	tui dao chu	3966
+惜春	xi chun	3966
+当曲	dang qu	3966
+岩浆库	yan jiang ku	3966
+尔曼	er man	3966
+寿安	shou an	3966
+安宫	an gong	3966
+子物理学	zi wu li xue	3966
+天上帝	tian shang di	3966
+多线程	duo xian cheng	3966
+域性	yu xing	3966
+囲碁	tong qi	3966
+回写	hui xie	3966
+四川话	si chuan hua	3966
+口街道	kou jie dao	3966
+发生时	fa sheng shi	3966
+判负	pan fu	3966
+公用云	gong yong yun	3966
+今河北	jin he bei	3966
+仅有	jin you	3966
+临床试验	lin chuang shi yan	3966
+三线建设	san xian jian she	3966
+三国时	san guo shi	3966
+风险因子	feng xian yin zi	3754
+预训练	yu xun lian	3754
+遭骇	zao hai	3754
+通灵宝玉	tong ling bao yu	3754
+边炉	bian lu	3754
+费尔	fei er	3754
+诗风	shi feng	3754
+训练集	xun lian ji	3754
+观测日	guan ce ri	3754
+袁世	yuan shi	3754
+补天	bu tian	3754
+营运商	ying yun shang	3754
+莱克	lai ke	3754
+航道网	hang dao wang	3754
+肃宗	su zong	3754
+空气质量	kong qi zhi liang	3754
+神经科学	shen jing ke xue	3754
+碳反应	tan fan ying	3754
+相对较	xiang dui jiao	3754
+玻恩	bo en	3754
+玛雅书法	ma ya shu fa	3754
+火山作用	huo shan zuo yong	3754
+洲经济	zhou jing ji	3754
+洪峰流量	hong feng liu liang	3754
+梅花谱	mei hua pu	3754
+杨官璘	yang guan lin	3754
+播到	bo dao	3754
+成为中国	cheng wei zhong guo	3754
+性原理	xing yuan li	3754
+建极殿	jian ji dian	3754
+州湾	zhou wan	3754
+局谱	ju pu	3754
+宝琴	bao qin	3754
+多元处理	duo yuan chu li	3754
+国时代	guo shi dai	3754
+国剧	guo ju	3754
+周武	zhou wu	3754
+右门	you men	3754
+力作用	li zuo yong	3754
+再加入	zai jia ru	3754
+再加上	zai jia shang	3754
+全流域	quan liu yu	3754
+入热	ru re	3754
+光解	guang jie	3754
+先兆子痫	xian zhao zi xian	3754
+使馆旧址	shi guan jiu zhi	3754
+中国规则	zhong guo gui ze	3754
+中国经济	zhong guo jing ji	3754
+中国主题	zhong guo zhu ti	3754
+马街道	ma jie dao	3513
+韩医学	han yi xue	3513
+陈玄礼	chen xuan li	3513
+间词	jian ci	3513
+镇街道	zhen jie dao	3513
+锦官	jin guan	3513
+酶抑制剂	mei yi zhi ji	3513
+通胀目标	tong zhang mu biao	3513
+通常使用	tong chang shi yong	3513
+远县	yuan xian	3513
+费雪	fei xue	3513
+训练过程	xun lian guo cheng	3513
+训练样本	xun lian yang ben	3513
+认为后	ren wei hou	3513
+西沿	xi yan	3513
+萧关	xiao guan	3513
+膜上	mo shang	3513
+胡荣华	hu rong hua	3513
+美国国	mei guo guo	3513
+罗德	luo de	3513
+绕城高速	rao cheng gao su	3513
+级航	ji hang	3513
+算法设计	suan fa she ji	3513
+等领域	deng ling yu	3513
+等问题	deng wen ti	3513
+等原因	deng yuan yin	3513
+秀哉	xiu zai	3513
+福宫	fu gong	3513
+目标值	mu biao zhi	3513
+甲骨文云	jia gu wen yun	3513
+玛琪雅朵	ma qi ya duo	3513
+物疗法	wu liao fa	3513
+火山渣锥	huo shan zha zhui	3513
+火山喷	huo shan pen	3513
+渐变论	jian bian lun	3513
+泉镇	quan zhen	3513
+汆烫	cuan tang	3513
+样本学习	yang ben xue xi	3513
+极高	ji gao	3513
+条纵线	tiao zong xian	3513
+星凌日	xing ling ri	3513
+成宽	cheng kuan	3513
+成为全	cheng wei quan	3513
+性理	xing li	3513
+性侵案	xing qin an	3513
+徐星友	xu xing you	3513
+弗兰	fu lan	3513
+庆宫	qing gong	3513
+布莱	bu lai	3513
+宗元	zong yuan	3513
+学领域	xue ling yu	3513
+孟获	meng huo	3513
+士象	shi xiang	3513
+基础架构	ji chu jia gou	3513
+基因变异	ji yin bian yi	3513
+地震预报	di zhen yu bao	3513
+地理信息系统	di li xin xi xi tong	3513
+固碳	gu tan	3513
+叠加态	die jia tai	3513
+双兵	shuang bing	3513
+华门	hua men	3513
+十三科	shi san ke	3513
+则应	ze ying	3513
+写来	xie lai	3513
+兴镇	xing zhen	3513
+交泰殿	jiao tai dian	3513
+交叉验证	jiao cha yan zheng	3513
+中国文学	zhong guo wen xue	3513
+东亚书法	dong ya shu fa	3513
+世界自然	shi jie zi ran	3513
+世德	shi de	3513
+一段时间	yi duan shi jian	3513
+魏延	wei yan	3236
+高鹗续	gao e xu	3236
+马类	ma lei	3236
+颗粒剂	ke li ji	3236
+雨村	yu cun	3236
+钙通道	gai tong dao	3236
+量子理论	liang zi li lun	3236
+量子叠加	liang zi die jia	3236
+酸辣	suan la	3236
+输入层	shu ru ceng	3236
+资源丰富	zi yuan feng fu	3236
+财政政策	cai zheng zheng ce	3236
+词选	ci xuan	3236
+词汇表	ci hui biao	3236
+诊断学	zhen duan xue	3236
+计算几何	ji suan ji he	3236
+蜀军	shu jun	3236
+范型	fan xing	3236
+芳官	fang guan	3236
+职业学院	zhi ye xue yuan	3236
+翻译成	fan yi cheng	3236
+编程范型	bian cheng fan xing	3236
+统计力学	tong ji li xue	3236
+经济日报	jing ji ri bao	3236
+紫鹃	zi juan	3236
+类型论	lei xing lun	3236
+等人物	deng ren wu	3236
+第十三回	di shi san hui	3236
+第二十二回	di er shi er hui	3236
+第七回	di qi hui	3236
+禹门口	yu men kou	3236
+磨豆	mo dou	3236
+碳固定	tan gu ding	3236
+破曹	po cao	3236
+石羊	shi yang	3236
+电子出版	dian zi chu ban	3236
+生命起源	sheng ming qi yuan	3236
+瑟夫	se fu	3236
+理法	li fa	3236
+理想世界	li xiang shi jie	3236
+理学主题	li xue zhu ti	3236
+现代科学	xian dai ke xue	3236
+玩世	wan shi	3236
+特定问题	te ding wen ti	3236
+渝高速	yu gao su	3236
+渔业资源	yu ye zi yuan	3236
+淋巴球	lin ba qiu	3236
+泛化	fan hua	3236
+河帮	he bang	3236
+江航道	jiang hang dao	3236
+汉军	han jun	3236
+楚玛尔	chu ma er	3236
+李纨	li wan	3236
+李希凡	li xi fan	3236
+李奭学	li shi xue	3236
+曹军	cao jun	3236
+新津县	xin jin xian	3236
+文学作品	wen xue zuo pin	3236
+教教义	jiao jiao yi	3236
+指物	zhi wu	3236
+扬一益二	yang yi yi er	3236
+扬一益	yang yi yi	3236
+扩展现实	kuo zhan xian shi	3236
+打挂	da gua	3236
+所述	suo shu	3236
+所载	suo zai	3236
+慢词	man ci	3236
+性脂肪	xing zhi fang	3236
+态向量	tai xiang liang	3236
+快速发展	kuai su fa zhan	3236
+德里克	de li ke	3236
+德布罗意	de bu luo yi	3236
+形成火山	xing cheng huo shan	3236
+张戒	zhang jie	3236
+开发出	kai fa chu	3236
+峡水电站	xia shui dian zhan	3236
+少帝	shao di	3236
+宣帝	xuan di	3236
+实时计算	shi shi ji suan	3236
+孙𬘭	sun lin	3236
+存在风险	cun zai feng xian	3236
+奉先殿	feng xian dian	3236
+图灵测试	tu ling ce shi	3236
+命定性	ming ding xing	3236
+周德裕	zhou de yu	3236
+同时发生	tong shi fa sheng	3236
+原子束	yuan zi shu	3236
+厄米算符	e mi suan fu	3236
+劫材	jie cai	3236
+利希	li xi	3236
+军攻	jun gong	3236
+克雷	ke lei	3236
+低通胀	di tong zhang	3236
+伊洛河	yi luo he	3236
+五十二	wu shi er	3236
+中文学报	zhong wen xue bao	3236
+中性侵	zhong xing qin	3236
+中国历史	zhong guo li shi	3236
+中医针灸	zhong yi zhen jiu	3236
+业发展	ye fa zhan	3236

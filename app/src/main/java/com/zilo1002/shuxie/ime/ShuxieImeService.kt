@@ -2168,48 +2168,16 @@ class ShuxieImeService : InputMethodService() {
                     }
                 }
             }
-            val foreign = settings.lang == Lang.EN || settings.lang == Lang.DE
-            // 外文第三行要塞「拼写」键，字母各缩到 6/7 宽，整行仍 10 权不跳高
-            val letterWeight = if (rowIndex == 2 && foreign) 6f / 7f else 1f
-            rowStr.forEachIndexed { letterIndex, ch ->
+            rowStr.forEachIndexed { _, ch ->
                 val slide = fullSlideOptionsFor(ch)
                 keys += Key(
-                    keyLabel(ch), weight = letterWeight,
+                    keyLabel(ch),
                     slideOptions = slide.first,
                     onSlidePick = slide.second,
                     bubble = ch.uppercase()
                 ) { onChar(ch)}
-                // 外文键盘：第三行首字母之后、正对底行逗号键上方的「拼写」键。
-                // 长按切换拼写模式（开：出拼写候选；关：字母直接上屏），
-                // 键面上方小字标当前开/关；点按只提示，不误触切换。
-                if (rowIndex == 2 && foreign && letterIndex == 0) {
-                    keys += Key(
-                        "拼写", sub = if (settings.enSpellMode) "开" else "关",
-                        weight = 1f, func = true,
-                        desc = "拼写模式，长按切换，当前" +
-                            (if (settings.enSpellMode) "开" else "关"),
-                        longAction = {
-                            feedback()
-                            if (composing.isNotEmpty()) commitComposingRaw()
-                            settings.enSpellMode = !settings.enSpellMode
-                            store.saveSettings(settings)
-                            Toast.makeText(
-                                this@ShuxieImeService,
-                                if (settings.enSpellMode) "拼写模式已开" else "拼写模式已关",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            rebuildKeyboard()
-                        }
-                    ) {
-                        feedback()
-                        Toast.makeText(
-                            this@ShuxieImeService,
-                            "长按切换拼写模式（当前" +
-                                (if (settings.enSpellMode) "开" else "关") + "）",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
+                // 拼写模式不在第三行另加键（用户明确纠正）：与底行逗号键合并，
+                // 长按逗号切换（见 addBottomRow），第三行字母恢复整宽正常布局。
             }
             if (rowIndex == 2) {
                 keys += Key("⌫", weight = 1.5f, func = true) { onDelete()}
@@ -2238,7 +2206,30 @@ class ShuxieImeService : InputMethodService() {
             desc = "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘",
             longAction = { panel = Panel.LANG; rebuildKeyboard() }
         ) { toggleLang() }
-        keys += Key(punct[0].first, weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[2], func = true) { onPunctuation(punct[0].second)}
+        // 外文（英文/德文）逗号键兼拼写模式开关：短按照常打逗号，长按切换拼写模式，
+        // 小字标当前「拼写开/关」、Toast 复核状态；中文/日文/韩文逗号键维持原样不硬加。
+        // 切换前先把正在组的外文 composing 原样上屏（不丢字、不断长串），状态随后持久保存。
+        val foreignSpell = settings.lang == Lang.EN || settings.lang == Lang.DE
+        keys += Key(
+            punct[0].first,
+            sub = if (foreignSpell) ForeignSpell.commaKeySub(settings.enSpellMode) else "",
+            weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[2], func = true,
+            desc = if (foreignSpell) "逗号，长按切换拼写模式" else "逗号",
+            longAction = if (foreignSpell) {
+                {
+                    feedback()
+                    if (composing.isNotEmpty()) commitComposingRaw()
+                    settings.enSpellMode = ForeignSpell.toggle(settings.enSpellMode)
+                    store.saveSettings(settings)
+                    Toast.makeText(
+                        this@ShuxieImeService,
+                        if (settings.enSpellMode) "拼写模式已开" else "拼写模式已关",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    rebuildKeyboard()
+                }
+            } else null
+        ) { onPunctuation(punct[0].second)}
         keys += Key(
             "空格", sub = "长按语音",
             weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[3],
