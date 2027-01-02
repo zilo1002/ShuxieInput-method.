@@ -57,3 +57,15 @@ object DropdownLogic {
         )
     }
 }
+
+
+/** 皮肤工具箱按钮短/长按路由：短按留在输入法换预设，长按进 App 自定义皮肤页。 */
+object SkinButtonRoute {
+    enum class Destination { CYCLE_PRESET_IN_IME, OPEN_APP_CUSTOM_SKIN }
+
+    fun destination(longPress: Boolean): Destination = if (longPress) {
+        Destination.OPEN_APP_CUSTOM_SKIN
+    } else {
+        Destination.CYCLE_PRESET_IN_IME
+    }
+}

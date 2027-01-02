@@ -66,7 +66,8 @@ object KeyboardGeometry {
      * - 快捷翻译细条模式（0.1.3.0 按视频重做）：不再是面板、恒走 NONE 普通
      *   键盘，主键盘区即九键总高，细条只加在候选栏上方一行，不撑键盘区；
      * - SYMBOLS（符号面板）：同为九键总高（面板内网格滚动）；
-     * - 其余面板（工具箱/常用语/表情/语言选择/键盘选择/语音/调节等）：null，
+     * - 语言选择面板与符号面板一样，固定九键总高并在内部滚动；
+     * - 其余面板（工具箱/常用语/表情/键盘选择/语音/调节等）：null，
      *   保持各自既有高度（调节面板下方还要露真键盘预览）；
      * - 手写半屏/全屏：null。全屏手写按定义是输入法窗口内的大书写区，
      *   半屏为书写区+候选条+底行，均不在本次锁定清单内。
@@ -77,7 +78,7 @@ object KeyboardGeometry {
         handwriting: Boolean,
         scale: Float
     ): Float? = when {
-        panelName == "SYMBOLS" -> nineTotalDp(scale)
+        panelName == "SYMBOLS" || panelName == "LANG" -> nineTotalDp(scale)
         panelName != "NONE" -> null
         handwriting -> null
         else -> nineTotalDp(scale)
@@ -147,11 +148,30 @@ object KbPages {
  */
 object FullKeyboardLayout {
 
+    /** 服务层 buildFullKeys 直接使用此列表逐键创建键帽。 */
+    fun renderedLetterRows(lang: Lang): List<String> = letterRows(lang)
+
     fun letterRows(lang: Lang): List<String> = when (lang) {
         Lang.DE -> listOf("qwertzuiop", "asdfghjkl", "yxcvbnm")
         else -> listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
     }
 
+    /** 德语变音仅在 a/o/u/s 单键长按滑选，服务和回归测试共用同一来源。 */
+    fun longPressAccents(lang: Lang, ch: Char): List<String> {
+        if (lang != Lang.DE) return emptyList()
+        return when (ch.lowercaseChar()) {
+            'a' -> listOf("ä", "à", "á", "â")
+            'o' -> listOf("ö", "ò", "ó", "ô")
+            'u' -> listOf("ü", "ù", "ú", "û")
+            's' -> listOf("ß")
+            'e' -> listOf("é", "è", "ê")
+            else -> emptyList()
+        }
+    }
+
+    fun isGermanAccent(lang: Lang, base: Char, selected: String): Boolean =
+        longPressAccents(lang, base).any { it.equals(selected, ignoreCase = true) }
+
     /** 第一行键串：数字角标按它从左到右对应 1..0（仅第一行字母带数字角标）。 */
-    fun topRow(lang: Lang): String = letterRows(lang)[0]
+    fun topRow(lang: Lang): String = renderedLetterRows(lang)[0]
 }

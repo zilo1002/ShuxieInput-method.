@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.zilo1002.shuxie.engine.FuzzySettings
 import com.zilo1002.shuxie.engine.PersonalAdjuster
+import com.zilo1002.shuxie.ime.SkinStorageKeys
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.ln
@@ -27,7 +28,7 @@ data class Settings(
     var enSpellMode: Boolean = true, // 外文键盘拼写模式：开出候选，关直接上屏
     var translateSourceLang: String = "auto", // 快捷翻译源语言：auto 或 zh/en/de/ja/ko
     var translateTargetLang: String = "", // 快捷翻译目标语言代码；空=未选过，首开按当前键盘语言给建议
-    var translatePair: String = "en", // 快捷翻译语言对（细条形态）：en/ja/ko，与中文互译
+    var translatePair: String = "en", // 旧版中文互译对设置；新版由源/目标语言独立选择
     var fuzzy: FuzzySettings = FuzzySettings(),
     var toolbarItems: List<String> = DEFAULT_TOOLBAR,
     var customBg: Int = 0, // 自定义皮肤四色（ARGB），0 = 未自定义走预设皮肤
@@ -39,7 +40,18 @@ data class Settings(
     var skinBgImage: String = "",
     var skinBgVideo: String = "",
     var skinBgVideoStartSec: Int = 0,
-    var skinBgVideoEndSec: Int = 0
+    var skinBgVideoEndSec: Int = 0,
+    // 自定义皮肤效果（百分比 0..100）：背景透明度/毛玻璃、按键透明度/毛玻璃。
+    // 默认背景不透明、无毛玻璃、按键不透明，保持旧观感；按键透明度生效下限 30（见 SkinEffects）。
+    var skinBgAlpha: Int = 100,
+    var skinBgFrost: Int = 0,
+    var skinKeyAlpha: Int = 100,
+    var skinKeyFrost: Int = 0,
+    // 背景空间裁剪（图片与视频共用）：缩放倍数与可见窗中心（归一化 0..1）。
+    // 与视频起止秒截段无关：秒数定播哪段时间，这里定画面哪一块。
+    var skinBgCropZoom: Float = 1f,
+    var skinBgCropX: Float = 0.5f,
+    var skinBgCropY: Float = 0.5f
 ) {
     val hasCustomSkin: Boolean
         get() = customBg != 0 || customKeyBg != 0 || customKeyText != 0 || customAccent != 0
@@ -70,7 +82,33 @@ class Store(context: Context) : PersonalAdjuster {
         context.getSharedPreferences("shuxie", Context.MODE_PRIVATE)
 
     // ---------- 设置 ----------
+    /**
+     * 皮肤分离一次性迁移：App 键缺失时补默认值并打标记，键盘侧键逐字保留不迁移不删除。
+     * 之后 App 外观只读 [SkinStorageKeys.APP_PRESET_KEY]，键盘只读键盘侧键，互不干扰。
+     */
+    fun ensureSkinSeparationMigrated() {
+        if (prefs.contains(SkinStorageKeys.SEPARATED_MARKER_KEY)) return
+        val e = prefs.edit()
+        if (!prefs.contains(SkinStorageKeys.APP_PRESET_KEY)) {
+            e.putInt(SkinStorageKeys.APP_PRESET_KEY, SkinStorageKeys.APP_SKIN_DEFAULT_PRESET)
+        }
+        e.putBoolean(SkinStorageKeys.SEPARATED_MARKER_KEY, true)
+        e.apply()
+    }
+
+    /** App 页面自身外观预设（独立键，默认宣纸）；键盘皮肤增删改不写此键。 */
+    fun loadAppSkinPreset(): Int =
+        prefs.getInt(SkinStorageKeys.APP_PRESET_KEY, SkinStorageKeys.APP_SKIN_DEFAULT_PRESET)
+            .coerceAtLeast(0)
+
+    fun saveAppSkinPreset(preset: Int) {
+        prefs.edit().putInt(
+            SkinStorageKeys.APP_PRESET_KEY, preset.coerceAtLeast(0)
+        ).apply()
+    }
+
     fun loadSettings(): Settings {
+        ensureSkinSeparationMigrated()
         val s = Settings()
         s.lang = Lang.fromCode(prefs.getString("lang", "zh"))
         s.lastForeignLang = LangSwitch.sanitizeLastForeign(
@@ -94,6 +132,16 @@ class Store(context: Context) : PersonalAdjuster {
         s.skinBgVideo = prefs.getString("skin_bg_video", "") ?: ""
         s.skinBgVideoStartSec = prefs.getInt("skin_bg_vstart", 0).coerceAtLeast(0)
         s.skinBgVideoEndSec = prefs.getInt("skin_bg_vend", 0).coerceAtLeast(0)
+        s.skinBgAlpha = prefs.getInt("skin_bg_alpha", 100).coerceIn(0, 100)
+        s.skinBgFrost = prefs.getInt("skin_bg_frost", 0).coerceIn(0, 100)
+        s.skinKeyAlpha = prefs.getInt("skin_key_alpha", 100).coerceIn(0, 100)
+        s.skinKeyFrost = prefs.getInt("skin_key_frost", 0).coerceIn(0, 100)
+        val cZoom = prefs.getFloat("skin_bg_crop_zoom", 1f)
+        s.skinBgCropZoom = if (cZoom.isFinite()) cZoom.coerceIn(1f, 4f) else 1f
+        val cX = prefs.getFloat("skin_bg_crop_x", 0.5f)
+        s.skinBgCropX = if (cX.isFinite()) cX.coerceIn(0f, 1f) else 0.5f
+        val cY = prefs.getFloat("skin_bg_crop_y", 0.5f)
+        s.skinBgCropY = if (cY.isFinite()) cY.coerceIn(0f, 1f) else 0.5f
         s.nightMode = prefs.getBoolean("night", false)
         s.traditional = prefs.getBoolean("traditional", false)
         s.oneHand = prefs.getInt("onehand", 0).coerceIn(0, 2)
@@ -115,7 +163,7 @@ class Store(context: Context) : PersonalAdjuster {
         s.translateTargetLang = prefs.getString("tr_tgt", "")
             ?.takeIf { code -> Lang.entries.any { l -> l.code == code } } ?: ""
         s.translatePair = prefs.getString("tr_pair", "en")
-            ?.takeIf { it == "en" || it == "ja" || it == "ko" } ?: "en"
+            ?.takeIf { code -> Lang.entries.any { it.code == code && it != Lang.ZH } } ?: "en"
         s.fuzzy = FuzzySettings(
             zhZ = prefs.getBoolean("fz_zhz", false),
             chC = prefs.getBoolean("fz_chc", false),
@@ -162,6 +210,13 @@ class Store(context: Context) : PersonalAdjuster {
             .putString("skin_bg_video", s.skinBgVideo)
             .putInt("skin_bg_vstart", s.skinBgVideoStartSec)
             .putInt("skin_bg_vend", s.skinBgVideoEndSec)
+            .putInt("skin_bg_alpha", s.skinBgAlpha.coerceIn(0, 100))
+            .putInt("skin_bg_frost", s.skinBgFrost.coerceIn(0, 100))
+            .putInt("skin_key_alpha", s.skinKeyAlpha.coerceIn(0, 100))
+            .putInt("skin_key_frost", s.skinKeyFrost.coerceIn(0, 100))
+            .putFloat("skin_bg_crop_zoom", s.skinBgCropZoom)
+            .putFloat("skin_bg_crop_x", s.skinBgCropX)
+            .putFloat("skin_bg_crop_y", s.skinBgCropY)
             .putBoolean("night", s.nightMode)
             .putBoolean("traditional", s.traditional)
             .putInt("onehand", s.oneHand)

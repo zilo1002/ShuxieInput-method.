@@ -48,6 +48,11 @@ object SkinBgStore {
     fun pendingVideo(context: Context): File? =
         dir(context).listFiles()?.firstOrNull { it.name.startsWith("pending_video.") && it.isFile }
 
+    fun pendingImage(context: Context): File? =
+        dir(context).listFiles()?.firstOrNull { it.name.startsWith("pending_image.") && it.isFile }
+
+    fun clearPendingImage(context: Context) = deleteByPrefix(context, "pending_image.")
+
     private fun deleteByPrefix(context: Context, prefix: String) {
         dir(context).listFiles()?.forEach { if (it.name.startsWith(prefix)) it.delete() }
     }
@@ -122,6 +127,69 @@ object SkinBgStore {
             tmp.delete()
         }
         return dest
+    }
+
+    /**
+     * 图片先拷成待裁剪文件（不替换现有背景）：用户在应用页拖动/缩放定取景、
+     * 点保存后才换正式背景；验图失败直接删临时文件报错。
+     */
+    fun savePendingImage(context: Context, uri: Uri): File {
+        val ext = extensionFor(context, uri, "jpg")
+        deleteByPrefix(context, "pending_image.")
+        val dest = File(dir(context), "pending_image.$ext")
+        try {
+            copyUri(context, uri, dest, MAX_IMAGE_BYTES)
+        } catch (e: Exception) {
+            dest.delete()
+            throw e
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(dest.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            dest.delete()
+            throw IllegalArgumentException("这不是一张可用的图片，换一张试试")
+        }
+        return dest
+    }
+
+    /** 确认裁剪后保存图片：待裁剪文件改名为正式图片背景，旧图片/旧视频一并清掉。 */
+    fun commitPendingImage(context: Context): File {
+        val pending = pendingImage(context)
+            ?: throw IllegalArgumentException("待裁剪的图片不在了，重新选一次")
+        val ext = pending.name.substringAfterLast('.', "jpg")
+        deleteByPrefix(context, "bg_image.")
+        deleteByPrefix(context, "bg_video.")
+        deleteByPrefix(context, "pending_video.")
+        val dest = File(dir(context), "bg_image.$ext")
+        if (!pending.renameTo(dest)) {
+            pending.copyTo(dest, overwrite = true)
+            pending.delete()
+        }
+        return dest
+    }
+
+    /** 读媒体固有尺寸（图片读位图边界，视频读元数据），读不到返回 0x0。 */
+    fun probeSize(file: File, isVideo: Boolean): Pair<Int, Int> {
+        if (isVideo) {
+            val retriever = MediaMetadataRetriever()
+            return try {
+                retriever.setDataSource(file.absolutePath)
+                val w = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH
+                )?.toIntOrNull() ?: 0
+                val h = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT
+                )?.toIntOrNull() ?: 0
+                w to h
+            } catch (_: Exception) {
+                0 to 0
+            } finally {
+                try { retriever.release() } catch (_: Exception) {}
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        return bounds.outWidth to bounds.outHeight
     }
 
     fun probeDurationSec(file: File): Int {
@@ -312,6 +380,40 @@ class LoopSegmentView(context: Context) : TextureView(context) {
     private var playWanted: Boolean = false
     private var surfaceReady: Boolean = false
 
+    // 空间裁剪（归一化中心 + 相对铺满的缩放，与截段秒数无关）；默认铺满不裁。
+    private var cropZoom: Float = 1f
+    private var cropCenterX: Float = 0.5f
+    private var cropCenterY: Float = 0.5f
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applyCropTransform()
+    }
+
+    /** 设定空间裁剪并立即应用（尺寸未量时 onSizeChanged 会再应用一次）。 */
+    fun setCropTransform(zoom: Float, centerX: Float, centerY: Float) {
+        cropZoom = if (zoom.isFinite()) zoom.coerceIn(1f, 4f) else 1f
+        cropCenterX = if (centerX.isFinite()) centerX.coerceIn(0f, 1f) else 0.5f
+        cropCenterY = if (centerY.isFinite()) centerY.coerceIn(0f, 1f) else 0.5f
+        applyCropTransform()
+    }
+
+    /**
+     * 以视图中心为支点缩放（支点默认即中心），再平移使归一化中心点回到视图中心。
+     * 父容器开 clipChildren，放大溢出部分被裁掉——与图片 Matrix 裁剪同一取景。
+     */
+    fun applyCropTransform() {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        scaleX = cropZoom
+        scaleY = cropZoom
+        translationX = -(cropCenterX - 0.5f) * w * cropZoom
+        translationY = -(cropCenterY - 0.5f) * h * cropZoom
+    }
+
+    fun resetCropTransform() = setCropTransform(1f, 0.5f, 0.5f)
+
     private val handler = Handler(Looper.getMainLooper())
     private val loopCheck = object : Runnable {
         override fun run() {
@@ -456,4 +558,103 @@ class LoopSegmentView(context: Context) : TextureView(context) {
         try { player?.release() } catch (_: Exception) {}
         player = null
     }
+}
+
+/**
+ * 背景空间裁剪（图片与视频共用口径，纯逻辑可单元测试）：
+ * [Transform.zoom] 为相对「铺满」基准的放大倍数（1 = 铺满不裁、>1 = 放大取局部），
+ * [Transform.centerX]/[centerY] 为可见窗中心在媒体中的归一化位置（0..1）。
+ * 与视频截段（起止秒）是两回事：秒数定时间，这里定空间。
+ * 实际映射由调用方完成：图片按 [window] 的 scale/left/top 设 Matrix；
+ * 视频 TextureView 按 zoom + 中心偏移设 scale/translation（中心同为归一化位置）。
+ * 中心始终被钳在窗体不出媒体的范围内，默认（1, 0.5, 0.5）即旧「铺满」观感，
+ * 不会把用户没选的区域裁到看不见。
+ */
+object BgCrop {
+    const val MIN_ZOOM = 1f
+    const val MAX_ZOOM = 4f
+
+    data class Transform(
+        val zoom: Float = 1f,
+        val centerX: Float = 0.5f,
+        val centerY: Float = 0.5f
+    )
+
+    /** 可见窗（媒体像素坐标）：scale 为媒体像素到视图像素的倍率。 */
+    data class Window(
+        val left: Float, val top: Float,
+        val width: Float, val height: Float,
+        val scale: Float
+    ) {
+        val centerX: Float get() = if (width > 0f) (left + width / 2f) else 0f
+        val centerY: Float get() = if (height > 0f) (top + height / 2f) else 0f
+    }
+
+    private fun finiteOr(v: Float, fallback: Float): Float =
+        if (v.isFinite()) v else fallback
+
+    /** 统一钳制：倍数 1..4、中心 0..1，并钳进「窗不出媒体」的范围。 */
+    fun normalize(
+        t: Transform, mediaW: Int, mediaH: Int, viewW: Float, viewH: Float
+    ): Transform {
+        val zoom = finiteOr(t.zoom, 1f).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        var cx = finiteOr(t.centerX, 0.5f).coerceIn(0f, 1f)
+        var cy = finiteOr(t.centerY, 0.5f).coerceIn(0f, 1f)
+        if (mediaW <= 0 || mediaH <= 0 || viewW <= 0f || viewH <= 0f ||
+            !viewW.isFinite() || !viewH.isFinite()
+        ) {
+            return Transform(zoom, cx, cy)
+        }
+        val w = window(Transform(zoom, cx, cy), mediaW, mediaH, viewW, viewH)
+        val loX = w.width / 2f; val hiX = mediaW - w.width / 2f
+        val loY = w.height / 2f; val hiY = mediaH - w.height / 2f
+        val px = if (hiX >= loX) (cx * mediaW).coerceIn(loX, hiX) else mediaW / 2f
+        val py = if (hiY >= loY) (cy * mediaH).coerceIn(loY, hiY) else mediaH / 2f
+        return Transform(zoom, px / mediaW, py / mediaH)
+    }
+
+    /** 铺满（cover）基准下可见窗：scale 取能盖住视图的较大倍率再乘 zoom。 */
+    fun window(
+        t: Transform, mediaW: Int, mediaH: Int, viewW: Float, viewH: Float
+    ): Window {
+        val zoom = finiteOr(t.zoom, 1f).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (mediaW <= 0 || mediaH <= 0 || viewW <= 0f || viewH <= 0f ||
+            !viewW.isFinite() || !viewH.isFinite()
+        ) {
+            return Window(0f, 0f, mediaW.toFloat(), mediaH.toFloat(), 1f)
+        }
+        val cover = maxOf(viewW / mediaW, viewH / mediaH)
+        val scale = cover * zoom
+        val winW = viewW / scale
+        val winH = viewH / scale
+        val cx = (finiteOr(t.centerX, 0.5f).coerceIn(0f, 1f) * mediaW)
+            .coerceIn(winW / 2f, maxOf(winW / 2f, mediaW - winW / 2f))
+        val cy = (finiteOr(t.centerY, 0.5f).coerceIn(0f, 1f) * mediaH)
+            .coerceIn(winH / 2f, maxOf(winH / 2f, mediaH - winH / 2f))
+        return Window(cx - winW / 2f, cy - winH / 2f, winW, winH, scale)
+    }
+
+    /**
+     * 拖动平移（视图像素）：抓着画面拖——手指右移画面右移，中心随之左移。
+     * thumb 尺寸/媒体尺寸未知时只按归一化钳制返回，调用方传真实尺寸保窗不出界。
+     */
+    fun panBy(
+        t: Transform, mediaW: Int, mediaH: Int, viewW: Float, viewH: Float,
+        dxViewPx: Float, dyViewPx: Float
+    ): Transform {
+        if (mediaW <= 0 || mediaH <= 0 || viewW <= 0f || viewH <= 0f) return normalize(t, mediaW, mediaH, viewW, viewH)
+        val w = window(t, mediaW, mediaH, viewW, viewH)
+        val scale = if (w.scale > 0f) w.scale else 1f
+        val nx = t.centerX - dxViewPx / scale / mediaW
+        val ny = t.centerY - dyViewPx / scale / mediaH
+        val safeDx = if (nx.isFinite()) nx else t.centerX
+        val safeDy = if (ny.isFinite()) ny else t.centerY
+        return normalize(Transform(t.zoom, safeDx, safeDy), mediaW, mediaH, viewW, viewH)
+    }
+
+    fun fromSettings(zoom: Float, x: Float, y: Float): Transform = Transform(
+        zoom = if (zoom.isFinite()) zoom.coerceIn(MIN_ZOOM, MAX_ZOOM) else 1f,
+        centerX = if (x.isFinite()) x.coerceIn(0f, 1f) else 0.5f,
+        centerY = if (y.isFinite()) y.coerceIn(0f, 1f) else 0.5f
+    )
 }

@@ -10,10 +10,9 @@ import com.zilo1002.shuxie.data.Lang
  * - 选词/标点/数字等一切原本上屏到宿主的文字改进源文框（服务层拦截），
  *   源文一变就整句重译，译文以组字（下划线）形式实时显示在宿主输入框里；
  *   翻译中源文框右侧是转圈，宿主先停留上一版译文（与视频一致）；
- * - 语言对点按弹出「选择语言」：中英互译 / 中日互译 / 中韩互译（单选，带取消），
- *   切换语言对时源文保留、立即按新语言对重译；
- * - 语言对内双向互译：源文是中文就译到对方语言，是对方语言就译回中文，
- *   方向按源文脚本粗判（见 pairDirection），判不出按当前键盘语言定向。
+ * - 点语言栏分别选源语言与目标语言（中/英/德/日/韩都可用），并可交换方向；
+ *   切换时源文保留、立即按新方向重译；
+ * - 「自动」源语言按文本脚本检测；显式选择时按用户所选方向翻译。
  *
  * 翻译引擎仍为 ML Kit 端上翻译（见 TranslateEngine）：每个语言对首次使用需
  * 联网下载端上模型，之后离线；下载失败时明确报错，不编造译文。
@@ -22,10 +21,10 @@ object TranslateLogic {
 
     const val MAX_SOURCE_CHARS = 2000
 
-    /** 「选择语言」弹窗里的三个语言对：与中文互译的对方语言。 */
-    val PAIR_OTHERS: List<Lang> = listOf(Lang.EN, Lang.JA, Lang.KO)
+    /** 源/目标选择器可用的所有输入语言。 */
+    val PAIR_OTHERS: List<Lang> = Lang.entries.filter { it != Lang.ZH }
 
-    /** 语言对代码清洗：只认 en/ja/ko，其余（含旧版残留值）回退英文对。 */
+    /** 旧版语言对代码清洗：迁移旧设置并兼容现有测试。 */
     fun sanitizePair(code: String?): String =
         if (code != null && PAIR_OTHERS.any { it.code == code }) code else Lang.EN.code
 
@@ -33,22 +32,30 @@ object TranslateLogic {
 
     /** 对方语言短名（语言对标签与弹窗共用）：英 / 日 / 韩。 */
     fun shortName(other: Lang): String = when (other) {
+        Lang.ZH -> "中"
         Lang.EN -> "英"
+        Lang.DE -> "德"
         Lang.JA -> "日"
         Lang.KO -> "韩"
-        else -> "英"
     }
 
-    /** 源文框占位语里的对方语言全名：英文 / 日文 / 韩文。 */
+    /** 源文框占位语里的语言全名。 */
     fun placeholderName(other: Lang): String = when (other) {
+        Lang.ZH -> "中文"
         Lang.EN -> "英文"
+        Lang.DE -> "德文"
         Lang.JA -> "日文"
         Lang.KO -> "韩文"
-        else -> "英文"
     }
 
     /** 细条左侧语言对标签，如「中⇄英」。 */
     fun pairShort(other: Lang): String = "中⇄" + shortName(other)
+
+    fun directionLabel(source: Lang, target: Lang): String =
+        "${shortName(source)}→${shortName(target)}"
+
+    fun sourcePlaceholder(source: Lang): String =
+        "输入要翻译的${placeholderName(source)}"
 
     /** 「选择语言」弹窗的选项文案，如「中英互译」。 */
     fun pairLabel(other: Lang): String = "中" + shortName(other) + "互译"
@@ -117,6 +124,21 @@ object TranslateLogic {
             keyboardLang == other -> other to Lang.ZH
             else -> Lang.ZH to other
         }
+    }
+
+    /** 通用翻译方向：显式语言优先；自动源语言按文本脚本识别，空/不明时跟随键盘语言。 */
+    fun selectedDirection(
+        sourceCode: String?, target: Lang, text: String, keyboardLang: Lang
+    ): Pair<Lang, Lang> {
+        val automatic = sourceCode == null || sourceCode == "auto"
+        val source = if (automatic) detectSource(text) ?: keyboardLang
+            else Lang.fromCode(sourceCode)
+        if (automatic && source == target) {
+            val reverseTarget = keyboardLang.takeIf { it != source }
+                ?: if (source == Lang.ZH) Lang.EN else Lang.ZH
+            return source to reverseTarget
+        }
+        return source to target
     }
 
     enum class Problem { EMPTY, TOO_LONG, SAME_LANG, UNSUPPORTED }

@@ -30,6 +30,15 @@ import com.zilo1002.shuxie.ime.LoopSegmentView
 import com.zilo1002.shuxie.ime.Skin
 import com.zilo1002.shuxie.ime.SkinBgStore
 import com.zilo1002.shuxie.ime.Skins
+import com.zilo1002.shuxie.ime.SkinEffects
+import com.zilo1002.shuxie.ime.SkinStorageKeys
+import com.zilo1002.shuxie.ime.BgCrop
+import android.graphics.Matrix
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.widget.FrameLayout
 import kotlin.math.roundToInt
 
 /**
@@ -50,16 +59,31 @@ class MainActivity : Activity() {
     private var pendingVideoDurationSec: Int = 0
     private var pendingStartSec: Int = 0
     private var pendingEndSec: Int = 0
+    // 背景空间裁剪草稿（缩放+归一化中心）：导入新媒体时重置默认，编辑中实时反映到编辑器，
+    // 点「保存」才写入键盘侧设置（skin_bg_crop_*）；预览编辑器与键盘实际显示共用 BgCrop 口径。
+    private var cropZoomDraft: Float = 1f
+    private var cropCenterXDraft: Float = 0.5f
+    private var cropCenterYDraft: Float = 0.5f
+    private var cropDraftReady: Boolean = false
 
-    // 与键盘同一套配色：跟随当前皮肤/夜间/自定义皮肤（存盘值），不再写死宣纸色；
-    // 界面在打开时取色，页内改夜间后重开本页生效
-    private fun currentSkin(): Skin {
-        val s = store.loadSettings()
-        return Skins.applyCustom(
-            Skins.get(s.skin, s.nightMode),
-            s.customBg, s.customKeyBg, s.customKeyText, s.customAccent
-        )
+    private fun resetCropDraft() {
+        cropZoomDraft = 1f; cropCenterXDraft = 0.5f; cropCenterYDraft = 0.5f
+        cropDraftReady = true
     }
+
+    private fun cropDraft(): BgCrop.Transform =
+        BgCrop.Transform(cropZoomDraft, cropCenterXDraft, cropCenterYDraft)
+
+    private fun setCropDraft(t: BgCrop.Transform) {
+        cropZoomDraft = t.zoom; cropCenterXDraft = t.centerX; cropCenterYDraft = t.centerY
+    }
+
+    // App 页面自身外观与键盘皮肤完全分离：只读 App 侧独立键（默认宣纸），
+    // 绝不读键盘的预设/四色/背景/夜间等设置——键盘自定义皮肤再怎么改，
+    // App 六页配色都不变（真机反馈「为什么 app 的皮肤也跟着变」修复，见 SkinStorageKeys）。
+    // 本页「键盘与皮肤」改的是键盘那份设置，实时预览也只预览键盘效果。
+    private fun currentSkin(): Skin =
+        SkinStorageKeys.appSkin(store.loadAppSkinPreset())
 
     private val ink: Int get() = currentSkin().keyText
     private val accent: Int get() = currentSkin().accent
@@ -84,6 +108,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        if (intent?.getStringExtra("open_page") == "keyboard_skin") currentTab = 1
         buildUi()
         // 输入法里点语音但没麦克风权限时跳到这里申请（服务层不能弹权限框）
         if (intent?.getBooleanExtra("request_mic", false) == true) {
@@ -91,6 +116,20 @@ class MainActivity : Activity() {
         }
         // 键盘内自定义皮肤面板跳来上传背景：直接停在皮肤页并拉起对应选择器
         when (intent?.getStringExtra("skin_bg")) {
+            "image" -> { currentTab = 1; showTab(); pickSkinMedia(image = true) }
+            "video" -> { currentTab = 1; showTab(); pickSkinMedia(image = false) }
+        }
+    }
+
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getStringExtra("open_page") == "keyboard_skin") {
+            currentTab = 1
+            buildUi()
+        }
+        when (intent.getStringExtra("skin_bg")) {
             "image" -> { currentTab = 1; showTab(); pickSkinMedia(image = true) }
             "video" -> { currentTab = 1; showTab(); pickSkinMedia(image = false) }
         }
@@ -366,25 +405,411 @@ class MainActivity : Activity() {
         })
 
 
+        // —— 键盘实时预览 + 透明度/毛玻璃（只预览键盘效果，不改 App 页自身配色）——
+        if (!cropDraftReady) {
+            cropZoomDraft = settings.skinBgCropZoom
+            cropCenterXDraft = settings.skinBgCropX
+            cropCenterYDraft = settings.skinBgCropY
+            cropDraftReady = true
+        }
+        fun keyboardSkinNow(): Skin {
+            val base = Skins.get(settings.skin, settings.nightMode)
+            return if (settings.nightMode) base else SkinEffects.apply(
+                Skins.applyCustom(
+                    base, settings.customBg, settings.customKeyBg,
+                    settings.customKeyText, settings.customAccent
+                ),
+                settings.skinKeyAlpha, settings.skinKeyFrost
+            )
+        }
+        // 裁剪编辑器登记表：图片（视图+媒体尺寸）与视频视图，拖动/缩放时统一刷新
+        val cropImageEditors = mutableListOf<Pair<ImageView, Pair<Int, Int>>>()
+        val cropVideoEditors = mutableListOf<LoopSegmentView>()
+        val cropZoomBars = mutableListOf<Pair<SeekBar, TextView>>()
+        fun applyCropToImage(iv: ImageView, mediaW: Int, mediaH: Int) {
+            if (iv.width <= 0 || iv.height <= 0 || mediaW <= 0 || mediaH <= 0) return
+            val win = BgCrop.window(
+                cropDraft(), mediaW, mediaH, iv.width.toFloat(), iv.height.toFloat()
+            )
+            val m = Matrix()
+            m.setScale(win.scale, win.scale)
+            m.postTranslate(
+                iv.width / 2f - win.centerX * win.scale,
+                iv.height / 2f - win.centerY * win.scale
+            )
+            iv.imageMatrix = m
+        }
+        fun refreshCropEditors() {
+            cropImageEditors.forEach { (iv, size) -> applyCropToImage(iv, size.first, size.second) }
+            cropVideoEditors.forEach { it.setCropTransform(cropZoomDraft, cropCenterXDraft, cropCenterYDraft) }
+            val pct = (cropZoomDraft * 100).roundToInt()
+            cropZoomBars.forEach { (bar, label) ->
+                if (bar.progress != pct) bar.progress = pct
+                label.text = "$pct%"
+            }
+        }
+        fun attachCropGestures(view: View, mediaW: Int, mediaH: Int) {
+            val detector = ScaleGestureDetector(
+                view.context,
+                object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    override fun onScale(d: ScaleGestureDetector): Boolean {
+                        val nz = (cropZoomDraft * d.scaleFactor).coerceIn(BgCrop.MIN_ZOOM, BgCrop.MAX_ZOOM)
+                        setCropDraft(BgCrop.normalize(
+                            BgCrop.Transform(nz, cropCenterXDraft, cropCenterYDraft),
+                            mediaW, mediaH,
+                            view.width.toFloat().coerceAtLeast(1f),
+                            view.height.toFloat().coerceAtLeast(1f)
+                        ))
+                        refreshCropEditors()
+                        return true
+                    }
+                }
+            )
+            var lastX = 0f; var lastY = 0f
+            view.setOnTouchListener { v, e ->
+                detector.onTouchEvent(e)
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        if (!detector.isInProgress && mediaW > 0 && mediaH > 0 && v.width > 0 && v.height > 0) {
+                            val dx = e.x - lastX; val dy = e.y - lastY
+                            lastX = e.x; lastY = e.y
+                            setCropDraft(BgCrop.panBy(
+                                cropDraft(), mediaW, mediaH,
+                                v.width.toFloat(), v.height.toFloat(), dx, dy
+                            ))
+                            refreshCropEditors()
+                        }
+                        true
+                    }
+                    else -> true
+                }
+            }
+            view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> refreshCropEditors() }
+        }
+        fun cropZoomSliderRow(): LinearLayout {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4f), 0, dp(4f))
+            }
+            val valueView = TextView(this).apply {
+                text = "${(cropZoomDraft * 100).roundToInt()}%"
+                textSize = 14f; applyFont(medium = true); setTextColor(accent)
+                gravity = android.view.Gravity.CENTER; includeFontPadding = false
+            }
+            val bar = SeekBar(this).apply {
+                min = 100; max = 400
+                progress = (cropZoomDraft * 100).roundToInt().coerceIn(100, 400)
+                contentDescription = "裁剪缩放"
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        cropZoomDraft = (progress / 100f).coerceIn(BgCrop.MIN_ZOOM, BgCrop.MAX_ZOOM)
+                        valueView.text = "$progress%"
+                        refreshCropEditors()
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
+                })
+            }
+            cropZoomBars += bar to valueView
+            row.addView(TextView(this).apply {
+                text = "取景缩放"; textSize = 15f; applyFont(); setTextColor(ink)
+                includeFontPadding = false; setPadding(0, 0, dp(10f), 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(bar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
+            row.addView(valueView, LinearLayout.LayoutParams(dp(52f), ViewGroup.LayoutParams.WRAP_CONTENT))
+            return row
+        }
+        col.addView(title("实时预览（键盘）"))
+        col.addView(body(
+            "下面是真键盘样式预览：背景图/视频帧、取景裁剪、透明度、毛玻璃与按键配色都按键盘实际口径实时变。" +
+                "本页改的是键盘皮肤，App 页面自身配色固定不变。无背景时预览显示纯色底与按键效果。"
+        ))
+        val previewLetterKeys = mutableListOf<TextView>()
+        val previewFuncKeys = mutableListOf<TextView>()
+        var previewFirstCandidate: TextView? = null
+        var previewBgImage: ImageView? = null
+        var previewBgVideo: LoopSegmentView? = null
+        var previewFrost: View? = null
+        var previewHasMedia = false
+        fun keyShape(color: Int, eff: Skin): GradientDrawable = GradientDrawable().apply {
+            cornerRadius = dp(9f).toFloat()
+            setColor(color)
+            setStroke(dp(1f), Design.hairline(eff))
+        }
+        var previewRootRef: FrameLayout? = null
+        fun refreshPreview() {
+            val eff = keyboardSkinNow()
+            previewRootRef?.setBackgroundColor(eff.bg)
+            val alphaPct = settings.skinBgAlpha.coerceIn(0, 100)
+            val radius = SkinEffects.blurRadiusPx(settings.skinBgFrost)
+            val effect = if (radius > 0f) {
+                try { RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) }
+                catch (_: Exception) { null }
+            } else null
+            previewBgImage?.apply {
+                alpha = alphaPct / 100f
+                try { setRenderEffect(effect) } catch (_: Exception) {}
+                val dw = drawable?.intrinsicWidth ?: 0
+                val dh = drawable?.intrinsicHeight ?: 0
+                if (width > 0 && height > 0 && dw > 0 && dh > 0) {
+                    val saved = cropDraft()
+                    setCropDraft(BgCrop.fromSettings(
+                        settings.skinBgCropZoom, settings.skinBgCropX, settings.skinBgCropY
+                    ))
+                    applyCropToImage(this, dw, dh)
+                    setCropDraft(saved)
+                }
+            }
+            previewBgVideo?.apply {
+                alpha = alphaPct / 100f
+                try { setRenderEffect(effect) } catch (_: Exception) {}
+                setCropTransform(
+                    settings.skinBgCropZoom, settings.skinBgCropX, settings.skinBgCropY
+                )
+            }
+            previewFrost?.apply {
+                val frost = settings.skinBgFrost.coerceIn(0, 100)
+                if (previewHasMedia && frost > 0) {
+                    visibility = View.VISIBLE
+                    val a = (SkinEffects.bgFrostOverlayAlpha(frost) * 60 / 100).coerceIn(0, 255)
+                    setBackgroundColor((a shl 24) or (eff.bg and 0x00FFFFFF))
+                } else visibility = View.GONE
+            }
+            previewLetterKeys.forEach {
+                it.background = keyShape(eff.keyColorFor(false), eff); it.setTextColor(eff.keyText)
+            }
+            previewFuncKeys.forEach {
+                it.background = keyShape(eff.funcKeyBg, eff); it.setTextColor(eff.funcKeyText)
+            }
+            previewFirstCandidate?.apply {
+                background = keyShape(Design.accentSoft(eff), eff); setTextColor(eff.accent)
+            }
+        }
+        val previewRoot = FrameLayout(this).apply {
+            clipChildren = true; clipToPadding = true
+            setBackgroundColor(keyboardSkinNow().bg)
+        }
+        previewRootRef = previewRoot
+        // 预览媒体层（只显示已保存的键盘背景；待裁剪的新媒体在下面编辑区里先定取景）
+        val previewImageFile = if (settings.skinBgImage.isNotEmpty()) {
+            SkinBgStore.imageFile(this, settings.skinBgImage) ?: SkinBgStore.existingImage(this)
+        } else null
+        val previewVideoFile = if (settings.skinBgVideo.isNotEmpty()) {
+            SkinBgStore.videoFile(this, settings.skinBgVideo) ?: SkinBgStore.existingVideo(this)
+        } else null
+        if (previewImageFile != null) {
+            previewHasMedia = true
+            val iv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.MATRIX
+                setImageBitmap(SkinBgStore.decodeSampled(previewImageFile, 720))
+            }
+            previewBgImage = iv
+            previewRoot.addView(iv, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            iv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> refreshPreview() }
+        } else if (previewVideoFile != null) {
+            previewHasMedia = true
+            val pv = LoopSegmentView(this)
+            skinBgViews += pv
+            pv.setSource(
+                previewVideoFile,
+                settings.skinBgVideoStartSec * 1000,
+                settings.skinBgVideoEndSec * 1000
+            )
+            previewBgVideo = pv
+            previewRoot.addView(pv, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            if (currentTab == 1) pv.play()
+        }
+        previewFrost = View(this).apply { visibility = View.GONE }
+        previewRoot.addView(previewFrost, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        val previewContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
+        }
+        fun previewKey(
+            label: String, func: Boolean, weight: Float = 1f, fontSize: Float = 15f
+        ): TextView = TextView(this).apply {
+            text = label; textSize = fontSize; applyFont(medium = true)
+            gravity = android.view.Gravity.CENTER; includeFontPadding = false
+            if (func) previewFuncKeys += this else previewLetterKeys += this
+        }
+        fun previewRow(views: List<Pair<TextView, Float>>, heightDp: Float) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            views.forEach { (tv, w) ->
+                row.addView(tv, LinearLayout.LayoutParams(0, dp(heightDp), w).apply {
+                    setMargins(dp(2f), dp(2f), dp(2f), dp(2f))
+                })
+            }
+            previewContent.addView(row)
+        }
+        previewRow(listOf(
+            previewKey("工具箱", true) to 1f,
+            previewKey("九键", true) to 1f,
+            previewKey("语音", true) to 1f
+        ), 30f)
+        val firstCand = previewKey("你好", false, fontSize = 16f)
+        previewFirstCandidate = firstCand
+        previewRow(listOf(
+            firstCand to 2f,
+            previewKey("世界", false, fontSize = 16f) to 2f,
+            previewKey("输入法", false, fontSize = 16f) to 2f
+        ), 34f)
+        previewRow(listOf("a", "s", "d", "f", "g", "h").map { previewKey(it, false) to 1f }, 36f)
+        previewRow(listOf("z", "x", "c", "v", "b", "n").map { previewKey(it, false) to 1f }, 36f)
+        previewRow(listOf(
+            previewKey("符", true) to 1f,
+            previewKey("空格", false) to 3f,
+            previewKey("回车", true) to 1f
+        ), 36f)
+        previewRoot.addView(previewContent, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        col.addView(previewRoot, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(196f)
+        ).apply { setMargins(0, dp(6f), 0, dp(6f)) })
+        fun effectSlider(label: String, initial: Int, applyValue: (Int) -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(3f), 0, dp(3f))
+            }
+            val valueView = TextView(this).apply {
+                text = "${initial.coerceIn(0, 100)}%"
+                textSize = 15f; applyFont(medium = true); setTextColor(accent)
+                gravity = android.view.Gravity.CENTER; includeFontPadding = false
+            }
+            row.addView(TextView(this).apply {
+                text = label; textSize = 15f; applyFont(); setTextColor(ink)
+                includeFontPadding = false; setPadding(0, 0, dp(10f), 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(SeekBar(this).apply {
+                max = 100; progress = initial.coerceIn(0, 100)
+                contentDescription = label
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                        if (!fromUser) return
+                        applyValue(progress)
+                        valueView.text = "$progress%"
+                        refreshPreview()
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        store.saveSettings(settings)
+                    }
+                })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
+            row.addView(valueView, LinearLayout.LayoutParams(dp(52f), ViewGroup.LayoutParams.WRAP_CONTENT))
+            col.addView(row)
+        }
+        col.addView(title("透明度与毛玻璃（键盘）"))
+        effectSlider("背景透明度", settings.skinBgAlpha) { settings.skinBgAlpha = it.coerceIn(0, 100) }
+        effectSlider("背景毛玻璃浓度", settings.skinBgFrost) { settings.skinBgFrost = it.coerceIn(0, 100) }
+        effectSlider("按键透明度（最低30%）", settings.skinKeyAlpha) {
+            settings.skinKeyAlpha = SkinEffects.effectiveKeyAlphaPct(it)
+        }
+        effectSlider("按键毛玻璃浓度", settings.skinKeyFrost) { settings.skinKeyFrost = it.coerceIn(0, 100) }
+        col.addView(body(
+            "背景的透明度/毛玻璃在没有图片或视频背景时对纯色底无可见变化；" +
+                "背景毛玻璃以系统实时模糊（RenderEffect）为主、乳白罩叠加，系统模糊不可用时只剩乳白罩（降级，不假装像素模糊）。" +
+                "按键透明度最低 30%，保证键面文字可读。松手才存盘，旋转/切页回来仍是这份设置。"
+        ))
+        refreshPreview()
+
         col.addView(title("背景图片 / 视频"))
         col.addView(body(
             "上传图片或视频做键盘背景，图片和视频二选一，换新自动清掉旧的。" +
-                "视频可截取一段（最长 30 秒）循环播放：只保存起止秒数、不转码，" +
-                "键盘隐藏时暂停、重新显示续播。图片不超过 20MB，视频不超过 100MB。"
+                "图片导入后先拖动/缩放裁剪取景再保存；视频既可截取一段（最长 30 秒、只存起止秒不转码）" +
+                "循环播放，也可单独裁剪空间画面，两者互不替代。" +
+                "键盘隐藏时视频暂停、重新显示续播。图片不超过 20MB，视频不超过 100MB。"
         ))
-        when {
+        val pendingImage = SkinBgStore.pendingImage(this)
+        if (pendingImage != null) {
+            col.addView(title("裁剪图片取景"))
+            col.addView(body(
+                "所选图片还没设为背景。在下面预览上拖动平移、双指捏合或拉「取景缩放」滑杆，" +
+                    "决定键盘背景区显示哪一块，点保存才生效；取消则原背景不变。"
+            ))
+            val pSize = SkinBgStore.probeSize(pendingImage, false)
+            val piv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.MATRIX
+                setImageBitmap(SkinBgStore.decodeSampled(pendingImage, 720))
+                contentDescription = "图片裁剪预览，可拖动和缩放"
+            }
+            col.addView(piv, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(210f)
+            ))
+            cropImageEditors += piv to pSize
+            attachCropGestures(piv, pSize.first, pSize.second)
+            piv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                applyCropToImage(piv, pSize.first, pSize.second)
+            }
+            col.addView(cropZoomSliderRow())
+            col.addView(button("保存这张图片背景（用当前取景）") {
+                try {
+                    val f = SkinBgStore.commitPendingImage(this)
+                    val st = store.loadSettings()
+                    st.skinBgImage = f.name
+                    st.skinBgVideo = ""
+                    st.skinBgVideoStartSec = 0
+                    st.skinBgVideoEndSec = 0
+                    st.skinBgCropZoom = cropZoomDraft
+                    st.skinBgCropX = cropCenterXDraft
+                    st.skinBgCropY = cropCenterYDraft
+                    st.nightMode = false
+                    store.saveSettings(st)
+                    toast("背景图片已保存，键盘背景显示所选取景")
+                    buildUi()
+                } catch (e: Exception) {
+                    toast(e.message ?: "保存失败")
+                }
+            })
+            col.addView(button("取消这张图片，原背景不变") {
+                SkinBgStore.clearPendingImage(this)
+                toast("已取消，原背景不变")
+                buildUi()
+            })
+        } else when {
             settings.skinBgImage.isNotEmpty() -> {
-                col.addView(body("当前背景：图片"))
+                col.addView(body("当前背景：图片（下面可调整取景：拖动 / 双指缩放 / 缩放滑杆）"))
                 val f = SkinBgStore.imageFile(this, settings.skinBgImage)
                     ?: SkinBgStore.existingImage(this)
                 if (f != null) {
+                    val size = SkinBgStore.probeSize(f, false)
                     val iv = ImageView(this).apply {
-                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        scaleType = ImageView.ScaleType.MATRIX
                         setImageBitmap(SkinBgStore.decodeSampled(f, 720))
+                        contentDescription = "背景图片取景预览，可拖动和缩放"
                     }
                     col.addView(iv, LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(150f)
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(210f)
                     ))
+                    cropImageEditors += iv to size
+                    attachCropGestures(iv, size.first, size.second)
+                    iv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                        applyCropToImage(iv, size.first, size.second)
+                    }
+                    col.addView(cropZoomSliderRow())
+                    col.addView(button("保存取景") {
+                        val st = store.loadSettings()
+                        st.skinBgCropZoom = cropZoomDraft
+                        st.skinBgCropX = cropCenterXDraft
+                        st.skinBgCropY = cropCenterYDraft
+                        store.saveSettings(st)
+                        toast("取景已保存，键盘背景按所选区域显示")
+                        buildUi()
+                    })
+                    col.addView(button("恢复默认取景（铺满）") {
+                        resetCropDraft(); refreshCropEditors()
+                        toast("已恢复默认取景，点「保存取景」生效")
+                    })
                 } else {
                     col.addView(body("背景图片文件不在，键盘会回退纯色；重新上传即可。"))
                 }
@@ -392,7 +817,7 @@ class MainActivity : Activity() {
             settings.skinBgVideo.isNotEmpty() -> {
                 col.addView(body(
                     "当前背景：视频第 ${settings.skinBgVideoStartSec}–" +
-                        "${settings.skinBgVideoEndSec} 秒循环播放"
+                        "${settings.skinBgVideoEndSec} 秒循环播放（下面可裁空间画面，与截取秒数无关）"
                 ))
                 val f = SkinBgStore.videoFile(this, settings.skinBgVideo)
                     ?: SkinBgStore.existingVideo(this)
@@ -405,9 +830,27 @@ class MainActivity : Activity() {
                         settings.skinBgVideoEndSec * 1000
                     )
                     col.addView(pv, LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, dp(160f)
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(210f)
                     ))
+                    val vSize = SkinBgStore.probeSize(f, true)
+                    cropVideoEditors += pv
+                    attachCropGestures(pv, vSize.first, vSize.second)
+                    pv.setCropTransform(cropZoomDraft, cropCenterXDraft, cropCenterYDraft)
                     if (currentTab == 1) pv.play()
+                    col.addView(cropZoomSliderRow())
+                    col.addView(button("保存取景") {
+                        val st = store.loadSettings()
+                        st.skinBgCropZoom = cropZoomDraft
+                        st.skinBgCropX = cropCenterXDraft
+                        st.skinBgCropY = cropCenterYDraft
+                        store.saveSettings(st)
+                        toast("取景已保存，视频背景循环播放所选画面")
+                        buildUi()
+                    })
+                    col.addView(button("恢复默认取景（铺满）") {
+                        resetCropDraft(); refreshCropEditors()
+                        toast("已恢复默认取景，点「保存取景」生效")
+                    })
                 } else {
                     col.addView(body("背景视频文件不在，键盘会回退纯色；重新上传即可。"))
                 }
@@ -420,10 +863,15 @@ class MainActivity : Activity() {
             col.addView(button("移除背景（回到纯色皮肤）") {
                 SkinBgStore.clearAll(this)
                 SkinBgStore.clearPending(this)
+                SkinBgStore.clearPendingImage(this)
                 settings.skinBgImage = ""
                 settings.skinBgVideo = ""
                 settings.skinBgVideoStartSec = 0
                 settings.skinBgVideoEndSec = 0
+                settings.skinBgCropZoom = 1f
+                settings.skinBgCropX = 0.5f
+                settings.skinBgCropY = 0.5f
+                resetCropDraft()
                 store.saveSettings(settings)
                 toast("背景已移除，已回到纯色皮肤")
                 buildUi()
@@ -446,7 +894,9 @@ class MainActivity : Activity() {
                 col.addView(title("截取视频片段"))
                 col.addView(body(
                     "视频共 ${dur} 秒。拖动滑杆选起止秒数（秒级，最长截 30 秒），" +
-                        "下面预览循环播放所截片段，保存后键盘背景就播这一段。"
+                        "下面预览循环播放所截片段，保存后键盘背景就播这一段。" +
+                        "空间裁剪与截秒是两回事：秒数定播哪段时间；裁剪在预览上拖动/双指缩放或拉取景缩放，" +
+                        "定画面显示哪一块，保存时一并存下。"
                 ))
                 val pv = LoopSegmentView(this)
                 skinBgViews += pv
@@ -454,9 +904,14 @@ class MainActivity : Activity() {
                     pendingVideo, pendingStartSec * 1000, pendingEndSec * 1000
                 )
                 col.addView(pv, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(170f)
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(210f)
                 ))
+                val pendingSize = SkinBgStore.probeSize(pendingVideo, true)
+                cropVideoEditors += pv
+                attachCropGestures(pv, pendingSize.first, pendingSize.second)
+                pv.setCropTransform(cropZoomDraft, cropCenterXDraft, cropCenterYDraft)
                 if (currentTab == 1) pv.play()
+                col.addView(cropZoomSliderRow())
                 val startLabel = body("起始：第 ${pendingStartSec} 秒")
                 col.addView(startLabel)
                 val startBar = SeekBar(this).apply {
@@ -525,6 +980,9 @@ class MainActivity : Activity() {
                         st.skinBgImage = ""
                         st.skinBgVideoStartSec = range.first
                         st.skinBgVideoEndSec = range.second
+                        st.skinBgCropZoom = cropZoomDraft
+                        st.skinBgCropX = cropCenterXDraft
+                        st.skinBgCropY = cropCenterYDraft
                         st.nightMode = false
                         store.saveSettings(st)
                         pendingVideoDurationSec = 0
@@ -839,19 +1297,15 @@ class MainActivity : Activity() {
                     toast("备份已导出")
                 }
                 REQ_BG_IMAGE -> {
-                    // 图片拷进应用私有存储并验图，成功后才替换旧背景；失败明确提示不假装生效
+                    // 图片先拷成待裁剪文件并验图，进皮肤页拖动/缩放定取景，点保存才替换旧背景；
+                    // 裁剪默认铺满完整画面，不擅自切掉未选区域；失败明确提示不假装生效
                     Thread {
                         try {
-                            val f = SkinBgStore.saveImage(this, uri)
+                            SkinBgStore.savePendingImage(this, uri)
                             runOnUiThread {
-                                val st = store.loadSettings()
-                                st.skinBgImage = f.name
-                                st.skinBgVideo = ""
-                                st.skinBgVideoStartSec = 0
-                                st.skinBgVideoEndSec = 0
-                                st.nightMode = false
-                                store.saveSettings(st)
-                                toast("背景图片已设置")
+                                resetCropDraft()
+                                currentTab = 1
+                                toast("图片已选好，在下面拖动裁剪取景后保存")
                                 buildUi()
                             }
                         } catch (e: Exception) {
@@ -868,8 +1322,9 @@ class MainActivity : Activity() {
                             pendingStartSec = 0
                             pendingEndSec = minOf(duration, 5)
                             runOnUiThread {
+                                resetCropDraft()
                                 currentTab = 1
-                                toast("视频已选好，拖动滑杆截取要循环的几秒")
+                                toast("视频已选好，拖动滑杆截取几秒并在预览上裁剪取景")
                                 buildUi()
                             }
                         } catch (e: Exception) {

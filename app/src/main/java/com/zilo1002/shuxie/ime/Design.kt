@@ -132,6 +132,17 @@ object Design {
         return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
+    /** 两色混合但保留 [a] 的 alpha（blend 强制不透明）：按键透明度套过之后再派生字母键底色时用。 */
+    fun blendPreserveAlpha(a: Int, b: Int, ratio: Float): Int {
+        val r = ratio.coerceIn(0f, 1f)
+        fun ch(shift: Int): Int {
+            val ca = (a shr shift) and 0xFF
+            val cb = (b shr shift) and 0xFF
+            return (ca + (cb - ca) * r).toInt().coerceIn(0, 255)
+        }
+        return ((a shr 24) and 0xFF) shl 24 or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
+
     /** 浅色强调底：强调色掺进背景，首选/选中态用它衬强调色文字，克制不刺眼。 */
     fun accentSoft(skin: Skin): Int = blend(skin.bg, skin.accent, 0.16f)
 

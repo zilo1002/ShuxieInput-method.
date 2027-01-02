@@ -18,7 +18,7 @@ class FullKeyboardTest {
 
     @Test
     fun germanRowsAreQwertz() {
-        val rows = FullKeyboardLayout.letterRows(Lang.DE)
+        val rows = FullKeyboardLayout.renderedLetterRows(Lang.DE)
         assertEquals(listOf("qwertzuiop", "asdfghjkl", "yxcvbnm"), rows)
         assertEquals(listOf(10, 9, 7), rows.map { it.length })
         assertEquals(
@@ -30,7 +30,7 @@ class FullKeyboardTest {
 
     @Test
     fun japaneseRowsAreRomajiQwerty() {
-        val rows = FullKeyboardLayout.letterRows(Lang.JA)
+        val rows = FullKeyboardLayout.renderedLetterRows(Lang.JA)
         assertEquals(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm"), rows)
         assertEquals(listOf(10, 9, 7), rows.map { it.length })
         assertEquals(
@@ -39,8 +39,8 @@ class FullKeyboardTest {
         )
         // 日文罗马字全键与英文骨架同行序（无独立日文九键，九键只属中文）
         assertEquals(
-            FullKeyboardLayout.letterRows(Lang.EN),
-            FullKeyboardLayout.letterRows(Lang.JA)
+            FullKeyboardLayout.renderedLetterRows(Lang.EN),
+            FullKeyboardLayout.renderedLetterRows(Lang.JA)
         )
     }
 
@@ -140,4 +140,22 @@ class FullKeyboardTest {
         assertTrue(ForeignSpell.directCommit(spellOn = false))
         assertFalse(ForeignSpell.directCommit(spellOn = true))
     }
+
+    @Test
+    fun germanUmlautsAreInActualLongPressCandidatePath() {
+        val cases = listOf('a' to "ä", 'o' to "ö", 'u' to "ü", 's' to "ß")
+        for ((base, accent) in cases) {
+            val options = FullSlideOptions.options(
+                base, english = true,
+                accents = FullKeyboardLayout.longPressAccents(Lang.DE, base),
+                topRow = FullKeyboardLayout.topRow(Lang.DE)
+            )
+            assertTrue("$base long-press must expose $accent", options.contains(accent))
+            assertTrue("service commit path must recognize $accent",
+                FullKeyboardLayout.isGermanAccent(Lang.DE, base, accent))
+            assertFalse("non-German keyboard must not get German accent candidates",
+                FullKeyboardLayout.longPressAccents(Lang.JA, base).contains(accent))
+        }
+    }
+
 }

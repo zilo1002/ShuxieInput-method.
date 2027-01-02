@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.Matrix
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ColorDrawable
@@ -105,6 +108,8 @@ class ShuxieImeService : InputMethodService() {
     private var bgFrame: FrameLayout? = null
     private var bgImageView: ImageView? = null
     private var bgVideoView: LoopSegmentView? = null
+    // 背景毛玻璃乳白罩：盖在媒体上、键盘本体下；系统实时模糊另由 RenderEffect 做（见 applyBgEffects）
+    private var bgFrostView: View? = null
     private var appliedBgKey: String = ""
     private var bgFallbackNotified: Boolean = false
     private var mediaBgActive: Boolean = false
@@ -329,9 +334,13 @@ class ShuxieImeService : InputMethodService() {
         return if (settings.nightMode) {
             base
         } else {
-            Skins.applyCustom(
-                base, settings.customBg, settings.customKeyBg,
-                settings.customKeyText, settings.customAccent
+            // 按键透明度/毛玻璃在自定义配色之上统一套用（预设与自定义同口径）
+            SkinEffects.apply(
+                Skins.applyCustom(
+                    base, settings.customBg, settings.customKeyBg,
+                    settings.customKeyText, settings.customAccent
+                ),
+                settings.skinKeyAlpha, settings.skinKeyFrost
             )
         }
     }
@@ -359,7 +368,11 @@ class ShuxieImeService : InputMethodService() {
             settings.skinBgVideoStartSec, settings.skinBgVideoEndSec,
             settings.nightMode
         ).joinToString("|")
-        if (key == appliedBgKey) return
+        if (key == appliedBgKey) {
+            // 来源没变：只刷新透明度/毛玻璃/裁剪效果，不重复解码或重启播放器
+            applyBgEffects()
+            return
+        }
         appliedBgKey = key
         bgFallbackNotified = false
         mediaBgActive = false
@@ -382,9 +395,12 @@ class ShuxieImeService : InputMethodService() {
                     if (appliedBgKey != capturedKey) return@post
                     if (bmp != null) {
                         imgView.setImageBitmap(bmp)
+                        imgView.scaleType = ImageView.ScaleType.MATRIX
                         imgView.visibility = View.VISIBLE
                         mediaBgActive = true
-                        frame.setBackgroundColor(Color.TRANSPARENT)
+                        frame.setBackgroundColor(skin().bg)
+                        applyImageCropMatrix()
+                        applyBgEffects()
                     } else {
                         notifyBgFallback("背景图片无法读取，已回退纯色皮肤")
                     }
@@ -405,9 +421,72 @@ class ShuxieImeService : InputMethodService() {
             vidView.setSource(file, startMs, endMs)
             vidView.visibility = View.VISIBLE
             mediaBgActive = true
-            frame.setBackgroundColor(Color.TRANSPARENT)
+            frame.setBackgroundColor(skin().bg)
+            applyBgEffects()
             vidView.play()
         }
+    }
+
+    /**
+     * 背景效果刷新（不解码、不重启播放器）：媒体透明度、系统实时模糊（API 31+，
+     * 本应用 minSdk 35 恒可用）、毛玻璃乳白罩、视频空间裁剪、图片裁剪矩阵。
+     * 实时模糊失败时只留乳白罩——界面文案已如实说明降级口径，不假装像素模糊。
+     */
+    private fun applyBgEffects() {
+        val imgView = bgImageView ?: return
+        val vidView = bgVideoView ?: return
+        val frost = settings.skinBgFrost.coerceIn(0, 100)
+        val alpha = settings.skinBgAlpha.coerceIn(0, 100) / 100f
+        imgView.alpha = alpha
+        vidView.alpha = alpha
+        val radius = SkinEffects.blurRadiusPx(frost)
+        val effect = if (radius > 0f) {
+            try {
+                RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+        try { imgView.setRenderEffect(effect) } catch (_: Exception) {}
+        try { vidView.setRenderEffect(effect) } catch (_: Exception) {}
+        bgFrostView?.apply {
+            if (mediaBgActive && frost > 0) {
+                visibility = View.VISIBLE
+                val overlayA = (SkinEffects.bgFrostOverlayAlpha(frost) * 60 / 100).coerceIn(0, 255)
+                setBackgroundColor((overlayA shl 24) or (skin().bg and 0x00FFFFFF))
+            } else {
+                visibility = View.GONE
+            }
+        }
+        val crop = BgCrop.fromSettings(
+            settings.skinBgCropZoom, settings.skinBgCropX, settings.skinBgCropY
+        )
+        vidView.setCropTransform(crop.zoom, crop.centerX, crop.centerY)
+        if (imgView.visibility == View.VISIBLE) applyImageCropMatrix()
+    }
+
+    /** 图片空间裁剪矩阵：与预览编辑器同一 [BgCrop] 口径（中心钳制、铺满基准）。 */
+    private fun applyImageCropMatrix() {
+        val imgView = bgImageView ?: return
+        val bmp = imgView.drawable?.intrinsicWidth?.takeIf { it > 0 }?.let { w ->
+            val h = imgView.drawable.intrinsicHeight
+            if (h > 0) w to h else null
+        } ?: return
+        if (imgView.width <= 0 || imgView.height <= 0) return
+        val crop = BgCrop.fromSettings(
+            settings.skinBgCropZoom, settings.skinBgCropX, settings.skinBgCropY
+        )
+        val win = BgCrop.window(
+            crop, bmp.first, bmp.second,
+            imgView.width.toFloat(), imgView.height.toFloat()
+        )
+        val m = Matrix()
+        m.setScale(win.scale, win.scale)
+        m.postTranslate(
+            imgView.width / 2f - win.centerX * win.scale,
+            imgView.height / 2f - win.centerY * win.scale
+        )
+        imgView.imageMatrix = m
     }
 
     private fun notifyBgFallback(msg: String) {
@@ -415,6 +494,7 @@ class ShuxieImeService : InputMethodService() {
         bgImageView?.visibility = View.GONE
         bgVideoView?.visibility = View.GONE
         bgVideoView?.pause()
+        bgFrostView?.visibility = View.GONE
         bgFrame?.setBackgroundColor(skin().bg)
         if (!bgFallbackNotified) {
             bgFallbackNotified = true
@@ -614,6 +694,11 @@ class ShuxieImeService : InputMethodService() {
                 }
             }
         }
+        bgFrostView = View(this).apply { visibility = View.GONE }
+        // 图片尺寸定下来后按裁剪矩阵摆放（位图回来时视图可能还没量好）
+        bgImageView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (bgImageView?.visibility == View.VISIBLE) applyImageCropMatrix()
+        }
         // 根布局必须用 SkinBackgroundFrame：背景子视图旧写法是 MATCH_PARENT 挂普通
         // FrameLayout，IME 按 wrap-content 量窗口时父容器会按屏幕上限量背景，
         // 图片固有高度把窗口撑满屏、键盘内容顶在顶部，背景在键盘下方溢出到宿主界面
@@ -625,6 +710,9 @@ class ShuxieImeService : InputMethodService() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
             addView(bgVideoView, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            addView(bgFrostView, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
             addView(outer, FrameLayout.LayoutParams(
@@ -682,7 +770,7 @@ class ShuxieImeService : InputMethodService() {
 
     private fun toolbarLabel(id: String): String = when (id) {
         "lang" -> LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang)
-        "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键" else "全键"
+        "mode" -> if (settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE) "九键" else "全键"
         "symbols" -> "符"
         else -> id
     }
@@ -693,7 +781,7 @@ class ShuxieImeService : InputMethodService() {
         "emoji" -> "表情"
         "keyboard" -> "键盘选择"
         "lang" -> "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘"
-        "mode" -> if (settings.keyboardMode == KeyboardMode.NINE) "九键键盘，点按切全键，长按选择语言和键盘" else "全键键盘，点按切九键，长按选择语言和键盘"
+        "mode" -> if (settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE) "九键键盘，点按切全键，长按选择语言和键盘" else if (settings.lang == Lang.ZH) "全键键盘，点按切九键，长按选择语言和键盘" else "${TranslateLogic.langLabel(settings.lang)}全键盘，点按选择语言与键盘"
         "clipboard" -> "剪贴板"
         "symbols" -> "符号"
         "settings" -> "设置"
@@ -789,10 +877,15 @@ class ShuxieImeService : InputMethodService() {
             "keyboard" -> togglePanel(Panel.KEYBOARDS)
             "symbols" -> togglePanel(Panel.SYMBOLS)
             "lang" -> toggleLang()
-            "mode" -> setKeyboardMode(
-                if (settings.keyboardMode == KeyboardMode.NINE) KeyboardMode.FULL
-                else KeyboardMode.NINE
-            )
+            "mode" -> if (settings.lang == Lang.ZH) {
+                setKeyboardMode(
+                    if (settings.keyboardMode == KeyboardMode.NINE) KeyboardMode.FULL
+                    else KeyboardMode.NINE
+                )
+            } else {
+                panel = Panel.LANG
+                rebuildKeyboard()
+            }
             "settings" -> openMain()
         }
     }
@@ -849,6 +942,20 @@ class ShuxieImeService : InputMethodService() {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
+    }
+
+    /** 长按工具箱的「皮肤」直达应用「键盘与皮肤」页；短按仍只切换预设皮肤。 */
+    private fun openCustomSkinInApp() {
+        commitComposingRaw()
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra("open_page", "keyboard_skin")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法打开自定义皮肤页，请手动打开舒写应用", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ---------------- 候选栏 ----------------
@@ -1707,14 +1814,8 @@ class ShuxieImeService : InputMethodService() {
         }
     }
 
-    private fun deAccentsFor(ch: Char): List<String> = when (ch.lowercaseChar()) {
-        'a' -> listOf("ä", "à", "á", "â")
-        'o' -> listOf("ö", "ò", "ó", "ô")
-        'u' -> listOf("ü", "ù", "ú", "û")
-        's' -> listOf("ß")
-        'e' -> listOf("é", "è", "ê")
-        else -> emptyList()
-    }
+    private fun deAccentsFor(ch: Char): List<String> =
+        FullKeyboardLayout.longPressAccents(settings.lang, ch)
 
     /** 全键字母键的长按滑选：中文全拼、英文、德文、日文罗马字才有（角标按本布局
      *  第一行从左到右配 1-0，德文 z=6 不再缺位、y 不再误带 6）；双拼/五笔/韩文不给。 */
@@ -1743,8 +1844,7 @@ class ShuxieImeService : InputMethodService() {
         feedback()
         val lower = ch.lowercaseChar()
         val upper = ch.uppercaseChar()
-        val accent = settings.lang == Lang.DE &&
-            deAccentsFor(ch).any { it.equals(opt, ignoreCase = true) }
+        val accent = FullKeyboardLayout.isGermanAccent(settings.lang, ch, opt)
         val letterLike = accent ||
             (opt.length == 1 && (opt[0] == lower || opt[0] == upper))
         when {
@@ -1943,7 +2043,7 @@ class ShuxieImeService : InputMethodService() {
     private fun keyView(key: Key, rows: Int = 1): View {
         val s = skin()
         val bg = pressedBackground(
-            if (key.func) s.funcKeyBg else s.keyBg,
+            s.keyColorFor(key.func),
             dp(Design.RADIUS_KEY).toFloat(), stroke = true
         )
         // 键帽结构（0.1.1.8）：上下两个独立文字行（小字行 + 主字行），
@@ -2135,7 +2235,7 @@ class ShuxieImeService : InputMethodService() {
             content.tag = s
             content.background = GradientDrawable().apply {
                 cornerRadius = dp(Design.RADIUS_BUBBLE).toFloat()
-                setColor(s.keyBg)
+                setColor(s.keyColorFor(false))
                 setStroke(dp(1f), Design.hairline(s))
             }
         }
@@ -2328,7 +2428,7 @@ class ShuxieImeService : InputMethodService() {
     // 全键行序单一口径在 FullKeyboardLayout（纯逻辑）：德文 QWERTZ、
     // 其余（含日文罗马字）QWERTY；键位序列回归在 FullKeyboardTest。
     private fun letterRows(): List<String> =
-        FullKeyboardLayout.letterRows(settings.lang)
+        FullKeyboardLayout.renderedLetterRows(settings.lang)
 
     private fun keyLabel(ch: Char): String = when {
         settings.lang == Lang.KO -> {
@@ -3108,7 +3208,8 @@ class ShuxieImeService : InputMethodService() {
         area: LinearLayout,
         items: List<Pair<String, () -> Unit>>,
         columns: Int = 4,
-        heightDp: Float = 52f
+        heightDp: Float = 52f,
+        longAction: ((String) -> Unit)? = null
     ) {
         val scroll = ScrollView(this)
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL}
@@ -3138,6 +3239,15 @@ class ShuxieImeService : InputMethodService() {
                     isClickable = true
                     contentDescription = label
                     setOnClickListener { feedback(); action()}
+                    if (longAction != null) {
+                        setOnLongClickListener {
+                            if (label.substringAfter('\n').startsWith("皮肤 ")) {
+                                feedback()
+                                longAction.invoke(label)
+                                true
+                            } else false
+                        }
+                    }
                     val lp = LinearLayout.LayoutParams(0, dp(heightDp), 1f)
                     lp.setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
                     layoutParams = lp
@@ -3192,9 +3302,13 @@ class ShuxieImeService : InputMethodService() {
                 store.saveSettings(settings); rebuildKeyboard()
             }),
             "皮肤" to (skinLabel to {
-                settings.skin = (settings.skin + 1) % Skins.ALL.size
-                settings.nightMode = false
-                store.saveSettings(settings); rebuildAll()
+                if (SkinButtonRoute.destination(longPress = false) ==
+                    SkinButtonRoute.Destination.CYCLE_PRESET_IN_IME
+                ) {
+                    settings.skin = (settings.skin + 1) % Skins.ALL.size
+                    settings.nightMode = false
+                    store.saveSettings(settings); rebuildAll()
+                }
             }),
             "自定义皮肤" to ("自定义皮肤" to {
                 panel = Panel.CUSTOM_SKIN; rebuildKeyboard()
@@ -3214,7 +3328,17 @@ class ShuxieImeService : InputMethodService() {
                 "${icons[label] ?: "•"}\n$text" to action
             }
         }
-        gridButtons(area, items, columns = 4, heightDp = 64f)
+        gridButtons(
+            area, items, columns = 4, heightDp = 64f,
+            longAction = { label ->
+                if (label.substringAfter('\n').startsWith("皮肤 ") &&
+                    SkinButtonRoute.destination(longPress = true) ==
+                    SkinButtonRoute.Destination.OPEN_APP_CUSTOM_SKIN
+                ) {
+                    openCustomSkinInApp()
+                }
+            }
+        )
     }
 
     /**
@@ -3598,9 +3722,21 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun buildLangPanel(area: LinearLayout) {
-        panelTitle(area, "语言与键盘")
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(content, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        area.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        panelTitle(content, "语言与键盘")
         fun sectionLabel(text: String) {
-            area.addView(TextView(this).apply {
+            content.addView(TextView(this).apply {
                     this.text = text
                     textSize = Design.TEXT_TAB * settings.fontScale
                     applyFont()
@@ -3631,7 +3767,7 @@ class ShuxieImeService : InputMethodService() {
         fun buttonRow(buttons: List<TextView>) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             buttons.forEach { row.addView(it) }
-            area.addView(row, matchWrap())
+            content.addView(row, matchWrap())
         }
         sectionLabel("语言（点选即切换；选的外语会成为中/英键互切对象）")
         val langNames = mapOf(
@@ -3656,7 +3792,7 @@ class ShuxieImeService : InputMethodService() {
                 settings.keyboardMode == mode
             ) { setKeyboardMode(mode) }
             })
-        area.addView(TextView(this).apply {
+        content.addView(TextView(this).apply {
                 text = "小提示：点按键盘上的中/英键，一下在中文和上次外语间切换；长按打开本面板。"
                 textSize = Design.TEXT_TAB * settings.fontScale
                 applyFont()
@@ -3879,8 +4015,27 @@ class ShuxieImeService : InputMethodService() {
 
     // ---------------- 快捷翻译（细条模式，按参考视频形态） ----------------
 
-    private fun pairLang(): Lang =
-        Lang.fromCode(TranslateLogic.sanitizePair(settings.translatePair))
+    private fun translateSourceLang(text: String = translateSourceText): Lang =
+        if (settings.translateSourceLang == "auto") {
+            TranslateLogic.detectSource(text) ?: settings.lang
+        } else Lang.fromCode(settings.translateSourceLang)
+
+    private fun translateTargetLang(source: Lang = translateSourceLang()): Lang =
+        if (settings.translateTargetLang.isNotBlank()) {
+            Lang.fromCode(settings.translateTargetLang)
+        } else if (source == Lang.ZH) {
+            Lang.fromCode(TranslateLogic.sanitizePair(settings.translatePair))
+        } else Lang.ZH
+
+    private fun persistTranslateLanguages(sourceCode: String, target: Lang) {
+        settings.translateSourceLang = sourceCode
+        settings.translateTargetLang = target.code
+        // 保留旧版中外互译记忆，供旧设置升级时继续使用。
+        val source = if (sourceCode == "auto") translateSourceLang() else Lang.fromCode(sourceCode)
+        if (source == Lang.ZH && target != Lang.ZH) settings.translatePair = target.code
+        else if (target == Lang.ZH && source != Lang.ZH) settings.translatePair = source.code
+        store.saveSettings(settings)
+    }
 
     private fun cancelTranslateWork() {
         translateSession++
@@ -3946,6 +4101,14 @@ class ShuxieImeService : InputMethodService() {
         updateTranslateStrip()
     }
 
+    private fun selectedTranslateDirection(text: String): Pair<Lang, Lang> =
+        TranslateLogic.selectedDirection(
+            settings.translateSourceLang,
+            translateTargetLang(translateSourceLang(text)),
+            text,
+            settings.lang
+        )
+
     /**
      * 源文变化后整句重译：译文以 setComposingText 写进宿主组字区（下划线预览，
      * 与普通组字同一通道，确认时 finishComposingText 即定稿上屏）。
@@ -3968,11 +4131,13 @@ class ShuxieImeService : InputMethodService() {
             updateTranslateStrip()
             return
         }
-        val (sourceLang, targetLang) =
-            TranslateLogic.pairDirection(pairLang(), source, settings.lang)
+        val (sourceLang, targetLang) = selectedTranslateDirection(source)
         val problem = TranslateLogic.problem(sourceLang, targetLang, source)
         if (problem != null) {
             translateBusy = false
+            if (problem == TranslateLogic.Problem.SAME_LANG) {
+                Toast.makeText(this, "源语言与目标语言相同，请切换翻译方向", Toast.LENGTH_SHORT).show()
+            }
             if (problem == TranslateLogic.Problem.TOO_LONG) {
                 Toast.makeText(
                     this,
@@ -4016,13 +4181,13 @@ class ShuxieImeService : InputMethodService() {
         if (!translateMode) return
         val sk = skin()
         row.background = null
-        val other = pairLang()
+        val (sourceLang, targetLang) = selectedTranslateDirection(translateSourceText)
         translatePairView?.apply {
-            text = TranslateLogic.pairShort(other) + " ⌄"
+            text = TranslateLogic.directionLabel(sourceLang, targetLang) + " ⌄"
             setTextColor(sk.accent)
         }
         translateField?.apply {
-            hint = TranslateLogic.placeholder(other)
+            hint = TranslateLogic.sourcePlaceholder(sourceLang)
             if (text.toString() != translateSourceText) {
                 translateSyncing = true
                 try {
@@ -4056,80 +4221,141 @@ class ShuxieImeService : InputMethodService() {
         }
     }
 
-    /** 「选择语言」弹窗（视频形态）：中英/中日/中韩互译单选 + 取消，选中即换语言对并重译（源文不变）。 */
+    /** 语言选择器：源/目标都可在五种输入语言中选，可互换；改方向不清源文。 */
     private fun showTranslatePairPopup() {
         translatePairPopup?.dismiss()
         val sk = skin()
-        val current = pairLang()
+        val sourceSetting = settings.translateSourceLang
+        val source = translateSourceLang()
+        val target = translateTargetLang(source)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = pressedBackground(
                 sk.bg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
             )
-            setPadding(dp(16f), dp(12f), dp(16f), dp(10f))
+            setPadding(dp(12f), dp(10f), dp(12f), dp(8f))
         }
         card.addView(TextView(this).apply {
-            text = "选择语言"
-            textSize = 16f * settings.fontScale
+            text = "源语言          ⇄          目标语言"
+            textSize = 15f * settings.fontScale
             applyFont(medium = true)
             setTextColor(sk.keyText)
             gravity = Gravity.CENTER
             includeFontPadding = false
-            setPadding(0, 0, 0, dp(8f))
+            setPadding(0, 0, 0, dp(6f))
         })
-        for (other in TranslateLogic.PAIR_OTHERS) {
-            val selected = other == current
-            val rowView = LinearLayout(this).apply {
+        fun addLanguageRow(label: String, codes: List<String>, selectedCode: String,
+                           targetSide: Boolean) {
+            card.addView(TextView(this).apply {
+                text = label
+                textSize = 12f * settings.fontScale
+                applyFont()
+                setTextColor(Design.textSecondary(sk))
+                includeFontPadding = false
+                setPadding(dp(2f), dp(4f), 0, dp(2f))
+            })
+            val scroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+            }
+            val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                setPadding(dp(4f), dp(11f), dp(4f), dp(11f))
-                background = pressedBackground(
-                    Color.TRANSPARENT, dp(Design.RADIUS_KEY).toFloat()
-                )
-                contentDescription = TranslateLogic.pairLabel(other)
             }
-            rowView.addView(TextView(this).apply {
-                text = TranslateLogic.pairLabel(other)
-                textSize = 15f * settings.fontScale
-                applyFont()
-                setTextColor(sk.keyText)
+            val choices = if (targetSide) codes.map { it to Lang.fromCode(it) }
+                else codes.map { it to (if (it == "auto") null else Lang.fromCode(it)) }
+            for ((code, lang) in choices) {
+                val display = if (code == "auto") "自动" else when (lang) {
+                    Lang.ZH -> "中"
+                    Lang.EN -> "英"
+                    Lang.DE -> "德"
+                    Lang.JA -> "日"
+                    Lang.KO -> "韩"
+                    null -> code
+                }
+                val selected = code == selectedCode
+                val conflicts = targetSide && lang == source ||
+                    (!targetSide && lang != null && lang == target)
+                row.addView(TextView(this).apply {
+                    text = display
+                    textSize = 14f * settings.fontScale
+                    applyFont(medium = selected)
+                    setTextColor(if (selected) sk.accent else if (conflicts) Design.textTertiary(sk) else sk.keyText)
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    isClickable = !conflicts
+                    contentDescription = "${if (targetSide) "目标" else "源"}语言${TranslateLogic.langLabel(lang ?: settings.lang)}"
+                    background = pressedBackground(
+                        if (selected) Design.accentSoft(sk) else sk.keyBg,
+                        dp(Design.RADIUS_PILL).toFloat(), stroke = true
+                    )
+                    setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+                    setOnClickListener {
+                        feedback()
+                        val oldSource = source
+                        val oldTarget = target
+                        if (targetSide && lang != null && lang != oldSource) {
+                            val newSourceCode = if (sourceSetting == "auto") oldSource.code else sourceSetting
+                            persistTranslateLanguages(newSourceCode, lang)
+                        } else if (!targetSide && code == "auto") {
+                            val replacementTarget = if (oldTarget == settings.lang) {
+                                if (settings.lang == Lang.ZH) Lang.EN else Lang.ZH
+                            } else oldTarget
+                            persistTranslateLanguages("auto", replacementTarget)
+                        } else if (!targetSide && lang != null && lang != oldTarget) {
+                            persistTranslateLanguages(lang.code, oldTarget)
+                        }
+                        translatePairPopup?.dismiss()
+                        updateTranslateStrip()
+                        scheduleTranslate()
+                    }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)).apply {
+                    setMargins(dp(2f), dp(2f), dp(2f), dp(2f))
+                })
+            }
+            scroll.addView(row)
+            card.addView(scroll, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)
+            ))
+        }
+        addLanguageRow("源语言", listOf("auto") + Lang.entries.map { it.code },
+            if (sourceSetting == "auto") "auto" else source.code, false)
+        addLanguageRow("目标语言", Lang.entries.map { it.code }, target.code, true)
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        fun action(text: String, description: String, onClick: () -> Unit) {
+            actions.addView(TextView(this).apply {
+                this.text = text
+                textSize = 14f * settings.fontScale
+                applyFont(medium = true)
+                setTextColor(sk.accent)
+                gravity = Gravity.CENTER
                 includeFontPadding = false
+                isClickable = true
+                contentDescription = description
+                setPadding(dp(20f), dp(9f), dp(20f), dp(7f))
+                setOnClickListener { feedback(); onClick() }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            rowView.addView(TextView(this).apply {
-                text = if (selected) "◉" else "○"
-                textSize = 17f * settings.fontScale
-                setTextColor(if (selected) sk.accent else Design.textTertiary(sk))
-                includeFontPadding = false
-            })
-            rowView.setOnClickListener {
-                feedback()
-                settings.translatePair = other.code
-                store.saveSettings(settings)
+        }
+        action("⇄ 互换", "交换源语言和目标语言") {
+            if (source != target) {
+                persistTranslateLanguages(target.code, source)
                 translatePairPopup?.dismiss()
                 updateTranslateStrip()
                 scheduleTranslate()
             }
-            card.addView(rowView)
         }
-        card.addView(TextView(this).apply {
-            text = "取消"
-            textSize = 15f * settings.fontScale
-            applyFont(medium = true)
-            setTextColor(sk.accent)
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isClickable = true
-            setPadding(0, dp(10f), 0, dp(4f))
-            setOnClickListener { feedback(); translatePairPopup?.dismiss() }
-        })
-        val popup = PopupWindow(card, dp(248f), ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        action("取消", "取消选择语言") { translatePairPopup?.dismiss() }
+        card.addView(actions, matchWrap())
+        val popup = PopupWindow(card, dp(300f), ViewGroup.LayoutParams.WRAP_CONTENT, true)
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         popup.isOutsideTouchable = true
         translatePairPopup = popup
         val anchor = translateStripRow
         if (anchor != null && anchor.isAttachedToWindow) {
-            val xoff = (anchor.width - dp(248f) - dp(8f)).coerceAtLeast(0)
+            val xoff = (anchor.width - dp(300f) - dp(8f)).coerceAtLeast(0)
             popup.showAsDropDown(anchor, xoff, dp(2f))
         }
     }
@@ -4619,6 +4845,83 @@ class ShuxieImeService : InputMethodService() {
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)
             ).apply { setMargins(dp(14f), dp(10f), dp(14f), dp(10f)) })
+        // 透明度与毛玻璃：背景与按键各一份，应用页与本面板改同一份设置（Store）。
+        // 背景：无媒体时对纯色底无变化；毛玻璃 = 系统实时模糊 + 乳白罩，模糊不可用时只剩乳白罩（降级）。
+        // 按键：透明度下限 30% 保文字可读；改完即时生效（背景类不重解码，按键类重建键盘）。
+        fun effectSlider(
+            label: String, initial: Int, onDone: (Int) -> Unit
+        ) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14f), dp(2f), dp(14f), dp(2f))
+            }
+            val valueView = TextView(this).apply {
+                text = "${initial.coerceIn(0, 100)}%"
+                textSize = Design.TEXT_TAB * settings.fontScale
+                applyFont(medium = true)
+                setTextColor(skin().accent)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+            }
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = Design.TEXT_TAB * settings.fontScale
+                applyFont()
+                setTextColor(Design.textSecondary(skin()))
+                includeFontPadding = false
+                setPadding(0, 0, dp(8f), 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(SeekBar(this).apply {
+                max = 100
+                progress = initial.coerceIn(0, 100)
+                contentDescription = label
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(
+                        sb: SeekBar?, progress: Int, fromUser: Boolean
+                    ) {
+                        if (fromUser) valueView.text = "$progress%"
+                    }
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {
+                        onDone(sb?.progress ?: initial.coerceIn(0, 100))
+                    }
+                })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
+            row.addView(valueView, LinearLayout.LayoutParams(dp(48f), ViewGroup.LayoutParams.WRAP_CONTENT))
+            container.addView(row, matchWrap())
+        }
+        sectionLabel("效果（松手后存盘生效）")
+        effectSlider("背景透明度", settings.skinBgAlpha) { v ->
+            settings.skinBgAlpha = v.coerceIn(0, 100)
+            store.saveSettings(settings)
+            applyBgEffects()
+        }
+        effectSlider("背景毛玻璃浓度", settings.skinBgFrost) { v ->
+            settings.skinBgFrost = v.coerceIn(0, 100)
+            store.saveSettings(settings)
+            applyBgEffects()
+        }
+        effectSlider("按键透明度（最低30%）", settings.skinKeyAlpha) { v ->
+            settings.skinKeyAlpha = SkinEffects.effectiveKeyAlphaPct(v)
+            store.saveSettings(settings)
+            rebuildAll()
+        }
+        effectSlider("按键毛玻璃浓度", settings.skinKeyFrost) { v ->
+            settings.skinKeyFrost = v.coerceIn(0, 100)
+            store.saveSettings(settings)
+            rebuildAll()
+        }
+        container.addView(TextView(this).apply {
+                text = "毛玻璃：背景以系统实时模糊为主、乳白罩叠加，模糊不可用时只剩乳白罩；" +
+                    "无图片/视频背景时背景透明度与毛玻璃对纯色底无可见变化。完整取景裁剪与实时预览在应用里调。"
+                textSize = Design.TEXT_TAB * settings.fontScale
+                applyFont()
+                setTextColor(Design.textSecondary(skin()))
+                includeFontPadding = false
+                setPadding(dp(14f), dp(4f), dp(14f), dp(6f))
+                setLineSpacing(0f, 1.25f)
+            }, matchWrap())
         sectionLabel("背景图片 / 视频（上传）")
         actionRow(
             if (settings.skinBgImage.isNotEmpty()) "更换背景图片" else "上传图片背景",
@@ -4629,12 +4932,20 @@ class ShuxieImeService : InputMethodService() {
             "上传视频，截取几秒循环做键盘背景"
         ) { openSkinBgPicker(image = false) }
         if (settings.hasSkinBackground) {
+            actionRow("调整背景裁剪取景（打开应用）", "在应用键盘与皮肤页拖动缩放定取景，图片视频通用") {
+                openCustomSkinInApp()
+            }
             actionRow("移除背景（回到纯色皮肤）", "移除图片或视频背景，回到纯色皮肤") {
                 SkinBgStore.clearAll(this@ShuxieImeService)
+                SkinBgStore.clearPendingImage(this@ShuxieImeService)
+                SkinBgStore.clearPending(this@ShuxieImeService)
                 settings.skinBgImage = ""
                 settings.skinBgVideo = ""
                 settings.skinBgVideoStartSec = 0
                 settings.skinBgVideoEndSec = 0
+                settings.skinBgCropZoom = 1f
+                settings.skinBgCropX = 0.5f
+                settings.skinBgCropY = 0.5f
                 store.saveSettings(settings)
                 appliedBgKey = "__removed__"
                 rebuildAll()

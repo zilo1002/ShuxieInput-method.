@@ -11,7 +11,18 @@ data class Skin(
     val accent: Int,
     val candidateText: Int,
     val toolbarText: Int
-)
+) {
+    /**
+     * 主键盘键底色单一口径：功能键走 [funcKeyBg]，字母/数字/空格等主键走
+     * keyBg 与 funcKeyBg 的一半混合（保 alpha）。旧实现主键盘键直用 keyBg，
+     * 各预设 keyBg 近乎纯白（宣纸纯白），换任何皮肤主键盘键都几乎不变色，
+     * 真机反馈「这几个按钮怎么不跟着变颜色」——改后主键盘键与功能键同源：
+     * 预设皮肤的色调、自定义按键底色、透明度/毛玻璃（SkinEffects 已套在两色上）
+     * 都同时作用于两类键，字母键比功能键浅一档但明显带皮肤色。
+     */
+    fun keyColorFor(func: Boolean): Int =
+        if (func) funcKeyBg else Design.blendPreserveAlpha(keyBg, funcKeyBg, 0.5f)
+}
 
 object Skins {
     val ALL: List<Skin> = listOf(
@@ -103,4 +114,85 @@ object Skins {
 
     fun get(index: Int, nightMode: Boolean): Skin =
         if (nightMode) NIGHT else ALL[index.coerceIn(0, ALL.size - 1)]
+}
+
+/**
+ * 自定义皮肤效果（纯 ARGB 数值，可单元测试）：背景透明度/毛玻璃由媒体层叠加处理，
+ * 这里只管按键底色的透明度与毛玻璃（乳白化）。所有百分比钳 0..100；
+ * 按键透明度有可读下限 [KEY_ALPHA_MIN]，再怎么调键帽文字也不至于看不见。
+ */
+object SkinEffects {
+    const val KEY_ALPHA_MIN = 30
+
+    fun clampPct(v: Int): Int = v.coerceIn(0, 100)
+
+    /** 按键生效透明度：用户值钳到下限以上（下限保证文字可读）。 */
+    fun effectiveKeyAlphaPct(v: Int): Int = clampPct(v).coerceAtLeast(KEY_ALPHA_MIN)
+
+    /** 把不透明色按百分比改 alpha（RGB 不动）。 */
+    fun withAlpha(color: Int, pct: Int): Int {
+        val a = (clampPct(pct) * 255 + 50) / 100
+        return (a shl 24) or (color and 0x00FFFFFF)
+    }
+
+    /**
+     * 按键底色毛玻璃化：浓度越高越向背景色乳白混合（最多混 65%），
+     * 再套按键透明度。浓度 0 + 透明度 100 时原样返回。
+     */
+    fun frostedKey(color: Int, bg: Int, alphaPct: Int, frostPct: Int): Int {
+        val frost = clampPct(frostPct) / 100f
+        val blended = if (frost <= 0f) color else Design.blend(color, bg, frost * 0.65f)
+        return withAlpha(blended, effectiveKeyAlphaPct(alphaPct))
+    }
+
+    /** 把按键透明度/毛玻璃套到皮肤上（普通键与功能键同口径）。 */
+    fun apply(base: Skin, keyAlphaPct: Int, keyFrostPct: Int): Skin = base.copy(
+        keyBg = frostedKey(base.keyBg, base.bg, keyAlphaPct, keyFrostPct),
+        funcKeyBg = frostedKey(base.funcKeyBg, base.bg, keyAlphaPct, keyFrostPct)
+    )
+
+    /** 背景毛玻璃叠加层 alpha（0..255）：浓度直接换算，另有系统实时模糊时叠加层只做乳白罩。 */
+    fun bgFrostOverlayAlpha(frostPct: Int): Int = (clampPct(frostPct) * 255) / 100
+
+    /** 系统实时模糊半径（像素）：浓度 100 -> 30px，0 -> 不模糊（调用方传 null）。 */
+    fun blurRadiusPx(frostPct: Int): Float = clampPct(frostPct) / 100f * 30f
+}
+
+/**
+ * 皮肤存储分离（纯逻辑，可单元测试）：键盘皮肤与 App 外观是两套互不读取的设置。
+ * - 键盘侧键：预设/四色/背景媒体/截段/裁剪/透明度/毛玻璃/夜间全部只作用于键盘。
+ * - App 侧键：仅 [APP_PRESET_KEY] 决定 App 页面自身外观，默认 0（宣纸），
+ *   不读任何键盘键；键盘侧改色/换背景/长按进应用页调键盘皮肤都不会改变 App 页。
+ * 迁移：旧版 App 误跟键盘配色只是读取路径问题、无独立 App 键存量；
+ * [migrateLegacy] 把 App 键初始化为默认、键盘键逐字保留，不把键盘值抄进 App 键。
+ */
+object SkinStorageKeys {
+    const val APP_PRESET_KEY = "app_skin_preset"
+    const val SEPARATED_MARKER_KEY = "app_skin_separated_v1"
+    const val APP_SKIN_DEFAULT_PRESET = 0
+
+    val KEYBOARD_KEYS: List<String> = listOf(
+        "skin", "custom_bg", "custom_key_bg", "custom_key_text", "custom_accent",
+        "night",
+        "skin_bg_image", "skin_bg_video", "skin_bg_vstart", "skin_bg_vend",
+        "skin_bg_alpha", "skin_bg_frost", "skin_key_alpha", "skin_key_frost",
+        "skin_bg_crop_zoom", "skin_bg_crop_x", "skin_bg_crop_y"
+    )
+
+    val APP_KEYS: List<String> = listOf(APP_PRESET_KEY, SEPARATED_MARKER_KEY)
+
+    fun keysAreDisjoint(): Boolean = KEYBOARD_KEYS.toSet().intersect(APP_KEYS.toSet()).isEmpty()
+
+    /** App 页面固定外观：只取决于 App 侧预设序号（默认宣纸），不读键盘设置。 */
+    fun appSkin(appPreset: Int): Skin =
+        Skins.ALL[appPreset.coerceIn(0, Skins.ALL.size - 1)]
+
+    /**
+     * 一次性分离迁移（纯 Map 版）：输出 = 输入原样（键盘键不丢）+ App 键缺失时补默认；
+     * 已有 App 键不覆盖、无任何键盘键被抄到 App 侧。
+     */
+    fun <T> migrateLegacy(prefs: Map<String, T>, defaultPreset: T): Map<String, T> {
+        if (prefs.containsKey(APP_PRESET_KEY)) return prefs
+        return prefs + (APP_PRESET_KEY to defaultPreset)
+    }
 }

@@ -45,6 +45,9 @@ class TranslateTest {
         assertEquals("中英互译", TranslateLogic.pairLabel(Lang.EN))
         assertEquals("中日互译", TranslateLogic.pairLabel(Lang.JA))
         assertEquals("中韩互译", TranslateLogic.pairLabel(Lang.KO))
+        assertEquals("德", TranslateLogic.shortName(Lang.DE))
+        assertEquals("德→日", TranslateLogic.directionLabel(Lang.DE, Lang.JA))
+        assertEquals("输入要翻译的德文", TranslateLogic.sourcePlaceholder(Lang.DE))
         // 细条语言对标签
         assertEquals("中⇄英", TranslateLogic.pairShort(Lang.EN))
         assertEquals("中⇄日", TranslateLogic.pairShort(Lang.JA))
@@ -53,18 +56,19 @@ class TranslateTest {
         assertEquals("输入要翻译的中文或英文", TranslateLogic.placeholder(Lang.EN))
         assertEquals("输入要翻译的中文或日文", TranslateLogic.placeholder(Lang.JA))
         assertEquals("输入要翻译的中文或韩文", TranslateLogic.placeholder(Lang.KO))
-        assertEquals(listOf(Lang.EN, Lang.JA, Lang.KO), TranslateLogic.PAIR_OTHERS)
+        assertEquals(listOf(Lang.EN, Lang.DE, Lang.JA, Lang.KO), TranslateLogic.PAIR_OTHERS)
     }
 
     @Test
     fun sanitizePairDefaultsToEnglish() {
         assertEquals("en", TranslateLogic.sanitizePair(null))
         assertEquals("en", TranslateLogic.sanitizePair(""))
-        assertEquals("en", TranslateLogic.sanitizePair("de"))
+        assertEquals("de", TranslateLogic.sanitizePair("de"))
         assertEquals("en", TranslateLogic.sanitizePair("zh"))
         assertEquals("en", TranslateLogic.sanitizePair("auto"))
         assertEquals("ja", TranslateLogic.sanitizePair("ja"))
         assertEquals("ko", TranslateLogic.sanitizePair("ko"))
+        assertEquals(Lang.DE, TranslateLogic.pairOther("de"))
         assertEquals(Lang.JA, TranslateLogic.pairOther("ja"))
         assertEquals(Lang.EN, TranslateLogic.pairOther("xx"))
     }
@@ -142,6 +146,37 @@ class TranslateTest {
     }
 
     @Test
+    fun everySelectableLanguageCanBeSourceAndTarget() {
+        for (source in Lang.entries) {
+            for (target in Lang.entries) {
+                if (source == target) continue
+                val direction = TranslateLogic.selectedDirection(
+                    source.code, target, "sample", Lang.ZH
+                )
+                assertEquals(source to target, direction)
+                assertTrue(TranslateLogic.supportedPair(direction.first, direction.second))
+                assertNull(TranslateLogic.problem(direction.first, direction.second, "sample"))
+            }
+        }
+    }
+
+    @Test
+    fun automaticSourceUsesGermanJapaneseAndReversesWhenNeeded() {
+        assertEquals(
+            Lang.DE to Lang.JA,
+            TranslateLogic.selectedDirection("auto", Lang.JA, "Grüße", Lang.DE)
+        )
+        assertEquals(
+            Lang.JA to Lang.ZH,
+            TranslateLogic.selectedDirection("auto", Lang.JA, "こんにちは", Lang.ZH)
+        )
+        assertEquals(
+            Lang.ZH to Lang.JA,
+            TranslateLogic.selectedDirection("auto", Lang.JA, "你好", Lang.ZH)
+        )
+    }
+
+    @Test
     fun problemChecks() {
         assertEquals(
             TranslateLogic.Problem.EMPTY,
@@ -173,7 +208,7 @@ class TranslateTest {
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("NONE", false, true, scale))
             // 其它面板不锁定；旧 TRANSLATE 面板名已取消（细条不是面板），同理不锁定
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("TOOLBOX", false, false, scale))
-            assertNull(KeyboardGeometry.pinnedAreaHeightDp("LANG", false, false, scale))
+            assertEquals(nine, KeyboardGeometry.pinnedAreaHeightDp("LANG", false, false, scale)!!, 0.001f)
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("VOICE", false, false, scale))
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("TRANSLATE", false, false, scale))
         }
