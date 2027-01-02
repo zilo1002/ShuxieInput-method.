@@ -1266,9 +1266,9 @@ object T9LongPress {
 object FullSlideOptions {
     private val TOP_DIGITS = "1234567890"
 
-    fun secondary(ch: Char, english: Boolean): String? {
+    fun secondary(ch: Char, english: Boolean, topRow: String = "qwertyuiop"): String? {
         val c = ch.lowercaseChar()
-        val top = "qwertyuiop".indexOf(c)
+        val top = topRow.indexOf(c)
         if (top >= 0) return TOP_DIGITS[top].toString()
         if (!english) return null
         return when (c) {
@@ -1278,11 +1278,16 @@ object FullSlideOptions {
         }
     }
 
-    fun options(ch: Char, english: Boolean, accents: List<String> = emptyList()): List<String> {
+    fun options(
+        ch: Char,
+        english: Boolean,
+        accents: List<String> = emptyList(),
+        topRow: String = "qwertyuiop"
+    ): List<String> {
         val out = ArrayList<String>()
         out += ch.uppercaseChar().toString()
         out += accents
-        secondary(ch, english)?.let { out += it }
+        secondary(ch, english, topRow)?.let { out += it }
         out += ch.lowercaseChar().toString()
         return out.distinct()
     }

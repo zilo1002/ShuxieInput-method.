@@ -40,17 +40,16 @@ object DropdownLogic {
     fun barState(panel: String, hasCandidates: Boolean, hasComposing: Boolean): BarState {
         val composing = hasCandidates || hasComposing
         val candidatesPanel = panel == "CANDIDATES"
-        // 快捷翻译面板打开期间保留组字时的候选栏（两行高）：与打开前一致，
-        // 开/关面板时窗口总高不跳；无组字时候选栏单行高与工具栏同高。
+        // 快捷翻译细条模式不占用本栏状态：细条是候选栏上方独立一行，
+        // 候选栏/工具栏照常按组字切换，开/关细条不改变它们的显隐口径。
         val showCandidateBar = composing &&
-            (panel == "NONE" || candidatesPanel || panel == "TRANSLATE")
+            (panel == "NONE" || candidatesPanel)
         return BarState(
             showCandidateBar = showCandidateBar,
             showToolbar = !showCandidateBar,
             toolboxVisible = true,
             expandLabel = when {
                 candidatesPanel -> "收起"
-                panel == "TRANSLATE" -> null
                 showCandidateBar && hasCandidates -> "展开"
                 else -> null
             },

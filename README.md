@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.9 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.3.0 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -57,8 +57,8 @@
 **多语言切换（基础版）**
 
 - 中文 / 英文 / 德文 / 日文 / 韩文在打字中直接切换
-- 德文：QWERTZ 布局，长按输入 ä、ö、ü、ß，基础词表
-- 日文：罗马字转假名，基础汉字转换
+- 德文：QWERTZ 布局（第一行 qwertzuiop、第三行 y 开头），长按输入 ä、ö、ü、ß 等变音字母，第一行字母长按带 1–0 数字角标（z 是 6，y 不带数字），基础词表
+- 日文：罗马字全键盘（与英文同骨架，含上档键与第一行数字长按角标），罗马字转假名，基础汉字转换；库里没有独立的日文九键，日文输入结果走罗马字→假名路径
 - 韩文：双字母（두벌식）组合输入，组字删除回退正确
 - 按应用记住输入语言，可开关
 
@@ -70,7 +70,7 @@
 
 **工具箱（第一版先上这些）**
 
-- 快捷翻译（工具箱内；ML Kit 端上多语言互译——中文/英文/德文/日文/韩文，源语言自动检测或手动切换、目标语言可选、两语言可一键互换，上次选择会记住；首次用某语言对需联网下载模型）
+- 快捷翻译（工具箱内；ML Kit 端上翻译，形态为候选栏上方的细条：左侧语言对可点开「选择语言」在中英/中日/中韩互译之间切换（上次选择会记住），中间是源文框，主键盘照常打字，选词、标点、数字都先进源文框，源文一变整句重译、译文实时以组字形式显示在宿主输入框里；语言对内自动按源文脚本定向（中文→对方语言、对方语言→中文），切换语言对保留源文并立即重译；点「确认」译文定稿上屏并清空源文框可翻下一句，点「关闭」退出；翻译中源文框转圈、宿主停留上一版译文；首次用某语言对需联网下载模型，核心打字不联网）
 - 键盘调节（高度、字体大小）、抬高模式、按键反馈（音效/振动）
 - 单手键盘、夜间模式、繁体输入切换
 - 个性皮肤（内置数套，可切换）、定制工具栏
@@ -108,7 +108,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.9 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.3.0 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -133,7 +133,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.9）：
+按实际代码核实（0.1.3.0）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）；`INTERNET`（仅当用户在工具箱使用快捷翻译且该语言对的端上模型尚未下载时联网下载模型，下载完成后翻译离线可用；核心打字不联网）。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -142,7 +142,7 @@
 - **数据清除：** 应用内提供清除学习记录、剪贴板历史与全部本地数据的入口。
 - **隐私政策：** 无独立隐私政策网页（发布前补充）。
 
-**第三方服务与数据流向：** 语音识别为设备系统服务（见上）；快捷翻译使用 Google ML Kit 端上翻译引擎，译文在本机生成、不把文字发送给第三方翻译服务，但每个语言对首次使用需联网从 Google 服务器下载语言模型（下载成功后离线可用；无 Google Play 服务或该语言对无端上模型时下载会失败，面板会明确报错并提示换语言对）。
+**第三方服务与数据流向：** 语音识别为设备系统服务（见上）；快捷翻译使用 Google ML Kit 端上翻译引擎，译文在本机生成、不把文字发送给第三方翻译服务，但每个语言对首次使用需联网从 Google 服务器下载语言模型（下载成功后离线可用；无 Google Play 服务或该语言对无端上模型时下载会失败，细条会明确报错并提示换语言对）。
 
 ## ⌨️ 手势 / 快捷键
 
@@ -188,7 +188,14 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.8 的下一版是 0.1.2.9）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.9 的下一版是 0.1.3.0）。
+
+### [0.1.3.0] — 2027-01-02
+
+- 修复（真机反馈）：数字键盘切不到符号栏——页面判断里数字页排在符号页前面，而数字页「符」键只置符号页标志、不清数字页标志，点了仍停在数字页。本版字母页/数字页/符号页三页切换统一走 KbPages 纯逻辑：符号页优先显示，进符号页保留数字页来路，符号页「返回」回数字页或字母页（键面说明按来路显示「返回数字键盘/返回字母键盘」），数字页「返回」回字母页，宿主数字输入框同样能进符号页再返回数字页；中文九键/全键、英文、德文、日文、韩文、笔画、双拼、五笔进入数字页后点「符」共用同一数字页与同一切换逻辑，都能切到符号栏。切换只翻页面标志、不碰正在组的字与长句尾巴，键盘区仍钉九键总高不变；切换语言/键盘模式时三页标志一并重置回字母页。回归测试覆盖符号优先、三页互切与来路返回、各布局入口共用路径、各高度缩放下总高不变
+- 重做（真机反馈）：快捷翻译按参考视频改细条形态——0.1.2.9 的大面板（源/目标胶囊＋互换＋改源文迷你键盘＋点译文插入）废弃，改为工具箱开细条：语言对标签（点开「选择语言」弹窗单选中英/中日/中韩互译，弹窗带「取消」）＋源文输入框（占位语「输入要翻译的中文或英文/日文/韩文」按语言对切换、框内 × 清空、翻译中转圈）＋关闭/确认。打字路径不变：主键盘选词、标点、数字等原本上屏宿主的文字一律改进源文框，源文照新文整句重译，译文以组字实时落在宿主输入框（宿主停留上一版直到新译文回来）；按回车无组字时=确认（译文定稿上屏、清空源文回「关闭」可翻下一句），有组字时先把组字收进源文框；退格在无组字时删源文框（不删宿主译文预览）；切语言对保留源文立即重译；键盘区仍钉九键总高（细条是候选栏上方多一行，不抬键盘区）。引擎沿用 ML Kit 端上翻译（中英/中日/中韩六个方向，首次每对下载模型、失败明确报错不编造译文，上限 2000 字）。已明说边界：视频弹窗没有德文对，本版不自加德文翻译对（德文键盘本身保留）；视频未演示「有源文时点关闭」，本版定为译文定稿上屏不丢字
+- 修复（真机反馈）：德文/日文全键不对——德文第一行数字角标旧代码写死 QWERTY 串，z 长按没有「6」、第三行 y 反而误带「6」，本版角标按本布局第一行键位从左到右配 1–0（德文 z=6、u=7、i=8、o=9、p=0，y 无角标），行序是既定 QWERTZ（qwertzuiop / asdfghjkl / yxcvbnm，10/9/7 键），ä/ö/ü/ß 等仍走字母长按滑选、英文式主行符号角标与底行逗号长按拼写开关保持，句号键不挂拼写切换；日文全键定死为罗马字全键盘（与英文同行序骨架，无独立日文九键——九键只属中文，日文输入结果即罗马字→假名路径），修掉上档键失效（旧代码无视 shift：键面卡成大写再也按不回来、组字却永远小写），第一行罗马字补上 1–0 数字长按角标，主行/第三行不套英文符号角标；顺带修罗马字转假名的 nn 解析（konnichiha 不再被吞成「こんいちは」，正确出「こんにちは」；henna→へんな、词尾 kann→かん）。回归测试逐键断言德/日三行键序、德文数字角标位置、变音滑选顺序、日文罗马字转假名与大写输入
+- 说明：debug 测试构建，未经真机验证（数字页切符号栏、符号页返回去向与高度、快捷翻译细条的取字/重译/确认手感与模型首次下载、德文/日文全键键面均待真机复测）
 
 ### [0.1.2.9] — 2027-01-02
 
@@ -203,6 +210,13 @@ ShuxieInput-method./
 - Engine: ML Kit on-device translation (com.google.mlkit:translate — on-device models, no key, text is never sent to a third-party translation service). Each language pair downloads its model online on first use and then works offline; model-download failure, a pair with no on-device model, or missing Google Play services are reported explicitly in the panel with a hint to switch pairs (e.g. via English) — never silently faked. The bundled cedict.tsv was verified to hold only pinyin+word+frequency (3 fields, no English glosses), so no dictionary-gloss feature is fabricated from it; sentences are handled by the on-device models (2,000-character cap, with an explicit shorten prompt beyond that). Auto source-language detection is a script heuristic (kana→Japanese, Hangul→Korean, Han→Chinese, Latin script judged English/German by diacritics and common words) and can be overridden manually
 - Height lock (real-device feedback): the keyboard area is pinned to the 9-key total height — Chinese 9-key/full-key, English, German, Japanese, Korean, shuangpin, Wubi, stroke, the numeric page and the symbols page are all four rows by construction, and the service now sets the area height explicitly (KeyboardGeometry.pinnedAreaHeightDp), so switching languages/keyboards no longer raises the keyboard area. The quick-translation panel (loading/success/error/empty, language switches and swaps) only replaces content by scrolling inside that same height, and opening/closing it (including the two-row candidate bar while composing) does not change the window height; the symbols panel is pinned the same way. Half/full-screen handwriting keeps its writing-area heights (full-screen handwriting is by definition a large writing area) and is outside this lock list
 - Note: debug test build, not yet verified on a real device (first model downloads and actual translation quality, Google Play services availability, and all keyboard/panel heights await on-device retesting; the APK bundles ML Kit native libraries for arm64-v8a/armeabi-v7a only, so x86 emulators cannot install it directly)
+
+### [0.1.3.0] — 2027-01-02
+
+- Fixed (on-device feedback): the numeric page could not switch to the symbols page — page resolution checked the numeric page before the symbols page, and the numeric page's 符 key set the symbols flag without clearing the numeric flag, so tapping it stayed on the numeric page. Letter/numeric/symbols page switching now goes through one pure-logic state machine (KbPages): the symbols page resolves first, entering it keeps the numeric page as the return origin, the symbols page's Back returns to the numeric page or the letter page (its description reads 返回数字键盘/返回字母键盘 by origin), the numeric page's Back returns to the letter page, and host numeric fields can enter symbols and return the same way. Every layout that reaches the numeric page (Chinese 9-key/full-key, English, German, Japanese, Korean, stroke, shuangpin, Wubi) shares the single numeric page and these transitions, so 符 works from all of them. Switching flips page flags only — compositions and long-sentence tails are untouched, the keyboard area stays pinned to the 9-key total height, and language/keyboard-mode changes reset all three page flags. Regression tests cover symbols-first resolution, three-page round trips with origin return, the shared entry path for every layout, and unchanged total height at every height scale
+- Redone (on-device feedback): Quick Translation now follows the reference video's strip form — the 0.1.2.9 panel (source/target capsules, swap, edit-source mini keyboard, tap-to-insert) is replaced by a strip opened from the toolbox above the candidate bar: a language-pair label (tap opens the 选择语言 dialog: 中英/中日/中韩互译 single-select plus Cancel), a source text field (placeholder 输入要翻译的中文或英文/日文/韩文 by pair, in-field × to clear, spinner while translating), and 关闭/确认. Typing is unchanged: picks, punctuation and digits that would normally commit to the host now land in the source field, the whole source is re-translated on every change, and the translation appears live in the host field as composition (the host keeps the previous preview until the new result arrives). Direction inside a pair follows the source script (Chinese→partner, partner→Chinese); switching pairs keeps the source text and re-translates immediately. Enter with no composition confirms (translation committed, source cleared for the next sentence); Enter while composing first folds the composition into the source; Backspace with no composition edits the source field, never the host preview. The keyboard area stays pinned to the 9-key total height (the strip is one extra row above the candidates). The ML Kit on-device engine is unchanged (six directions across the three pairs; first use per pair downloads a model and failures are reported plainly, never fabricated; 2,000-character cap). Stated boundaries: the video's dialog has no German pair, so none is added here (the German keyboard itself is kept); the video never taps 关闭 with source text present, so 关闭 here commits the preview rather than discarding the sentence
+- Fixed (on-device feedback): German/Japanese full keyboards — German top-row digit corners were computed from a hard-coded QWERTY string, so z had no "6" corner and the third-row y wrongly carried one; corners now follow each layout's own top row left-to-right as 1–0 (German z=6, u=7, i=8, o=9, p=0; y has none), on the established QWERTZ rows (qwertzuiop / asdfghjkl / yxcvbnm, 10/9/7 keys), with ä/ö/ü/ß still via long-press slide and the comma long-press spelling toggle unchanged (the period key never carries it). The Japanese full keyboard is pinned down as a romaji full keyboard on the English skeleton (there is no separate Japanese 9-key — 9-key is Chinese-only; Japanese input is the romaji→kana path): its dead Shift key is fixed (labels previously stuck uppercase while composition stayed lowercase), top-row romaji keys gain the 1–0 digit corners, and home/third rows do not inherit English symbol corners. The romaji→kana nn rule is also fixed (konnichiha no longer collapses to こんいちは; henna→へんな, word-final kann→かん). Regression tests assert the German/Japanese row sequences key by key, German corner positions, accent slide order, and romaji→kana conversion including uppercase input
+- Note: debug test build, not yet verified on a real device (numeric-to-symbols switching, symbols-page return targets and heights, quick-translation strip feel and first model downloads, and German/Japanese key faces all await on-device retesting)
 
 ### [0.1.2.8] — 2027-01-02
 
@@ -432,7 +446,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.9 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.3.0 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -467,7 +481,7 @@ Implemented in v1:
 
 Version 1 has one goal: **the author can replace Sogou for daily typing without friction.** Everything else stays on the roadmap and will be built in later phases; nothing is dropped.
 
-Included: Simplified Chinese pinyin full-key and 9-key, English full-key; sentence candidates, expandable candidate bar, long-press pin/demote/delete; fuzzy-pinyin toggles; initial-letter input and pinyin typo tolerance; personal lexicon with learning, deletion, and frequency decay; name/colloquial/professional lexicon strategy as a key acceptance item; importing Sogou lexicon and phrases from text; well-defined composing lifecycle; cursor gestures, number row, long-press symbols, Chinese punctuation. Basic in-typing switching among Chinese, English, German (QWERTZ, long-press ä/ö/ü/ß), Japanese (romaji to kana with basic kanji conversion), and Korean (Dubeolsik composition), remembered per app. Common phrases beside clipboard history with pinning, sensitive-content filtering, and auto-expiry; emoji entry beside phrases. Toolbox v1: quick translation (on-device ML Kit, Chinese/English/German/Japanese/Korean), keyboard adjustment (height, font size), raise mode, key feedback, one-hand keyboard, night mode, Traditional Chinese toggle, built-in skins, customizable toolbar, help & feedback, and More Settings last. Fully offline core input; no learning in sensitive fields; incognito toggle; one-tap clearing of learned data; export/import backup; first-run enablement guide; basic TalkBack support and gesture-conflict handling.
+Included: Simplified Chinese pinyin full-key and 9-key, English full-key; sentence candidates, expandable candidate bar, long-press pin/demote/delete; fuzzy-pinyin toggles; initial-letter input and pinyin typo tolerance; personal lexicon with learning, deletion, and frequency decay; name/colloquial/professional lexicon strategy as a key acceptance item; importing Sogou lexicon and phrases from text; well-defined composing lifecycle; cursor gestures, number row, long-press symbols, Chinese punctuation. Basic in-typing switching among Chinese, English, German (QWERTZ, long-press ä/ö/ü/ß), Japanese (romaji to kana with basic kanji conversion), and Korean (Dubeolsik composition), remembered per app. Common phrases beside clipboard history with pinning, sensitive-content filtering, and auto-expiry; emoji entry beside phrases. Toolbox v1: quick translation (on-device ML Kit strip above the candidate bar; Chinese↔English, Chinese↔Japanese and Chinese↔Korean pairs selectable in a 选择语言 dialog, live re-translation into the host field as composition, 确认 commits and cleared for the next sentence), keyboard adjustment (height, font size), raise mode, key feedback, one-hand keyboard, night mode, Traditional Chinese toggle, built-in skins, customizable toolbar, help & feedback, and More Settings last. Fully offline core input; no learning in sensitive fields; incognito toggle; one-tap clearing of learned data; export/import backup; first-run enablement guide; basic TalkBack support and gesture-conflict handling.
 
 Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, floating/game/mechanical keyboards, voice input, French/Spanish, Zhuyin/Cantonese schemes, downloadable language packs, RTL languages, and multi-device sync.
 
@@ -480,7 +494,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, floating/g
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.9 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.3.0 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -500,7 +514,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.9):
+Verified against the actual code (0.1.3.0):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected); `INTERNET` (only to download an ML Kit on-device language model the first time a language pair is used in quick translation; core typing never uses the network).
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -555,7 +569,7 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.8 is 0.1.2.9).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.9 is 0.1.3.0).
 
 ### [0.1.2.8] — 2027-01-02
 

@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
 import android.content.pm.PackageManager
@@ -42,6 +43,8 @@ import android.widget.ScrollView
 import android.content.res.ColorStateList
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.EditText
+import android.widget.ProgressBar
 import android.widget.Toast
 import com.zilo1002.shuxie.MainActivity
 import com.zilo1002.shuxie.R
@@ -130,14 +133,22 @@ class ShuxieImeService : InputMethodService() {
     private var panel: Panel = Panel.NONE
     private var emojiCategory: String = "笑脸"
     private var clipCategory: String = "全部"
-    // 快捷翻译面板状态：源文在面板打开/切换语言/互换期间保留，切换语言不丢字
+    // 快捷翻译细条模式状态（0.1.3.0 按视频重做）：源文只进细条输入框，
+    // 译文以组字形式实时显示在宿主输入框；切换语言对/键盘/语言不丢源文
+    private var translateMode = false
     private var translateSourceText = ""
-    private var translateCapturedComposingLen = 0
-    private var translateResultText = ""
-    private var translateStatusText = ""
+    private var translatePreviewText = ""
+    private var translatePreviewFor = ""
     private var translateBusy = false
-    private var translateEditing = false
+    private var translateSyncing = false
     private var translateSession = 0
+    private var translateStripRow: LinearLayout? = null
+    private var translatePairView: TextView? = null
+    private var translateField: EditText? = null
+    private var translateClearView: TextView? = null
+    private var translateSpinner: ProgressBar? = null
+    private var translateActionView: TextView? = null
+    private var translatePairPopup: PopupWindow? = null
     // 组字拼音点选编辑：选中的音节段与「首字替换」标记
     private var editSegment: ComposingEdit.Segment? = null
     private var editFresh: Boolean = false
@@ -187,7 +198,7 @@ class ShuxieImeService : InputMethodService() {
 
     private enum class Panel {
         NONE, TOOLBOX, PHRASES, EMOJI, SYMBOLS, CANDIDATES, ADJUST, VOICE,
-        TOOLBAR_CUSTOM, MORE, LANG, KEYBOARDS, CUSTOM_SKIN, TRANSLATE
+        TOOLBAR_CUSTOM, MORE, LANG, KEYBOARDS, CUSTOM_SKIN
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -287,15 +298,14 @@ class ShuxieImeService : InputMethodService() {
         applySkinBackground()
         // 手写板视图在会话间复用：上次没写完/没选的笔迹回来先清掉
         clearHandwritingPad()
-        if (panel == Panel.TRANSLATE) cancelTranslateWork()
+        teardownTranslateSession(finishPreview = false)
         panel = Panel.NONE
-        symbolsPage = false
-        numericPage = false
+        resetKbPages()
     }
 
     override fun onFinishInput() {
         if (voiceListening || panel == Panel.VOICE) invalidateVoice()
-        if (panel == Panel.TRANSLATE) cancelTranslateWork()
+        teardownTranslateSession(finishPreview = true)
         cancelSlideOptions()
         bgVideoView?.pause()
         // 失焦：未上屏草稿提交，避免丢字
@@ -304,6 +314,7 @@ class ShuxieImeService : InputMethodService() {
     }
 
     override fun onWindowHidden() {
+        teardownTranslateSession(finishPreview = true)
         cancelSlideOptions()
         bgVideoView?.pause()
         commitComposingRaw()
@@ -473,6 +484,101 @@ class ShuxieImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        // 快捷翻译细条（视频形态）：候选栏上方独立一行，常驻创建、按模式显隐，
+        // 不随候选栏/键盘重建反复销毁（输入框光标与焦点要保住）。
+        // 从左到右：语言对（点按弹「选择语言」）| 源文框（× 清空/转圈翻译中）| 关闭/确认。
+        val tStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8f), dp(3f), dp(4f), dp(3f))
+            visibility = View.GONE
+        }
+        translateStripRow = tStrip
+        val tPair = TextView(this).apply {
+            textSize = Design.TEXT_TOOLBAR * settings.fontScale
+            applyFont(medium = true)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setSingleLine(true)
+            maxLines = 1
+            setPadding(dp(4f), 0, dp(2f), 0)
+            isClickable = true
+            contentDescription = "翻译语言对，点按选择语言"
+            setOnClickListener { feedback(); showTranslatePairPopup() }
+        }
+        translatePairView = tPair
+        tStrip.addView(tPair, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        val tFieldBox = FrameLayout(this)
+        val tField = EditText(this).apply {
+            isSingleLine = true
+            textSize = 15f * settings.fontScale
+            includeFontPadding = false
+            setPadding(dp(10f), 0, dp(36f), 0)
+            background = pressedBackground(
+                skin().keyBg, dp(Design.RADIUS_PILL).toFloat(), stroke = true
+            )
+            contentDescription = "要翻译的文字"
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(sq: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(sq: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(sq: android.text.Editable?) {
+                    if (translateSyncing) return
+                    translateSourceText = sq?.toString().orEmpty()
+                    scheduleTranslate()
+                    updateTranslateStrip()
+                }
+            })
+        }
+        translateField = tField
+        tFieldBox.addView(tField, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        val tClear = TextView(this).apply {
+            text = "✕"
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            isClickable = true
+            contentDescription = "清空源文"
+            setOnClickListener { feedback(); clearTranslateSource() }
+        }
+        translateClearView = tClear
+        tFieldBox.addView(tClear, FrameLayout.LayoutParams(
+            dp(32f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END
+        ))
+        val tSpinner = ProgressBar(this).apply { visibility = View.GONE }
+        translateSpinner = tSpinner
+        tFieldBox.addView(tSpinner, FrameLayout.LayoutParams(
+            dp(22f), dp(22f), Gravity.END or Gravity.CENTER_VERTICAL
+        ).apply { setMargins(0, 0, dp(6f), 0) })
+        tStrip.addView(tFieldBox, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
+        ).apply { setMargins(dp(6f), 0, dp(6f), 0) })
+        val tAction = TextView(this).apply {
+            text = "关闭"
+            textSize = Design.TEXT_TOOLBAR * settings.fontScale
+            applyFont(medium = true)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setSingleLine(true)
+            maxLines = 1
+            isClickable = true
+            contentDescription = "关闭快捷翻译"
+            setPadding(dp(6f), 0, dp(8f), 0)
+            setOnClickListener {
+                feedback()
+                if (translateSourceText.isBlank()) closeTranslate() else confirmTranslate()
+            }
+        }
+        translateActionView = tAction
+        tStrip.addView(tAction, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        column.addView(tStrip, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(Design.BAR_HEIGHT_DP)
+        ))
+
         column.addView(toolbarRow, matchWrap())
 
         composingLabel = TextView(this).apply {
@@ -692,7 +798,7 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun togglePanel(p: Panel) {
-        if (panel == Panel.TRANSLATE && p != Panel.TRANSLATE) cancelTranslateWork()
+        // 快捷翻译是细条模式不是面板：开关其它面板不退出该模式，源文/译文不丢
         panel = if (panel == p) Panel.NONE else p
         rebuildKeyboard()
         // 面板切换后顶部栏状态（候选栏/工具栏/展开收起）必须同步刷新，
@@ -726,7 +832,7 @@ class ShuxieImeService : InputMethodService() {
         store.saveSettings(settings)
         if (settings.rememberLangPerApp) store.rememberLangForApp(currentPackage, lang)
         panel = Panel.NONE
-        symbolsPage = false
+        resetKbPages()
         rebuildAll()
     }
 
@@ -735,7 +841,7 @@ class ShuxieImeService : InputMethodService() {
         settings.keyboardMode = mode
         store.saveSettings(settings)
         panel = Panel.NONE
-        symbolsPage = false
+        resetKbPages()
         rebuildAll()
     }
 
@@ -893,6 +999,7 @@ class ShuxieImeService : InputMethodService() {
 
     private fun rebuildCandidates(composingTextOverride: String? = null) {
         val container = candidateRow ?: return
+        updateTranslateStrip()
         // 两行式候选栏（搜狗惯例，Lee 要求）：
         // 上行（22dp）：工具箱图标 + 组字拼音（可点选音节段）+ 关闭键盘图标；
         // 下行（40dp）：候选词横滑 + 展开图标。
@@ -1253,11 +1360,15 @@ class ShuxieImeService : InputMethodService() {
         // 先算候选再定组字显示：九键组字要显示首选候选的拼音，依赖最新候选。
         candidates = computeCandidates()
         val text = displayComposing()
-        if (text.isEmpty()) {
-            ic()?.setComposingText("", 1)
-            ic()?.finishComposingText()
-        } else {
-            ic()?.setComposingText(text, 1)
+        // 快捷翻译细条模式：宿主组字区留给译文预览，拼音只在候选栏内部显示，
+        // 不再把组字送进宿主（视频：主键盘照常组字选词，宿主里只有译文在变）
+        if (!translateMode) {
+            if (text.isEmpty()) {
+                ic()?.setComposingText("", 1)
+                ic()?.finishComposingText()
+            } else {
+                ic()?.setComposingText(text, 1)
+            }
         }
         rebuildCandidates(text)
         refreshComposingKeys()
@@ -1288,8 +1399,8 @@ class ShuxieImeService : InputMethodService() {
     }
 
     /** 把当前组字原样上屏（切语言/失焦/按标点前）。 */
-    private fun commitComposingRaw() {
-        val text = when (settings.lang) {
+    /** 当前组字原样可读文本（不触碰宿主）：普通上屏与翻译细条共用同一口径。 */
+    private fun composingRawText(): String = when (settings.lang) {
             Lang.JA -> if (composing.isEmpty()) "" else Kana.finalize(composing)
             Lang.KO -> hangulState.display()
             Lang.ZH -> when (settings.keyboardMode) {
@@ -1302,6 +1413,8 @@ class ShuxieImeService : InputMethodService() {
             }
             else -> composing
         }
+    private fun commitComposingRaw() {
+        val text = composingRawText()
         composing = ""
         shuangpinRaw = ""
         editSegment = null
@@ -1309,7 +1422,10 @@ class ShuxieImeService : InputMethodService() {
         nineSeparators = emptySet()
         hangulState = Hangul.State()
         candidates = emptyList()
-        if (text.isNotEmpty()) {
+        if (translateMode) {
+            // 细条模式：组字原样进源文框并触发重译，宿主里的译文预览不动
+            if (text.isNotEmpty()) appendToTranslateSource(maybeTraditional(text))
+        } else if (text.isNotEmpty()) {
             ic()?.commitText(maybeTraditional(text), 1)
         } else {
             ic()?.finishComposingText()
@@ -1324,6 +1440,12 @@ class ShuxieImeService : InputMethodService() {
         } else text
 
     private fun commitText(text: String) {
+        // 快捷翻译细条模式：一切原本要上屏宿主的文字都改进源文框（含选词、
+        // 标点、数字、符号、空格），再整句重译；成对符号补全在细条里不套用。
+        if (translateMode) {
+            appendToTranslateSource(maybeTraditional(text))
+            return
+        }
         // 成对符号自动补全（单字路径，覆盖符号键/长按变体/九键标点列）：
         // 左半边连右半边上屏、光标居中；右半边且光标后正是它时只跳过不重复。
         if (text.length == 1) {
@@ -1438,6 +1560,16 @@ class ShuxieImeService : InputMethodService() {
 
     private fun onEnter() {
         feedback()
+        if (translateMode) {
+            // 细条模式回车：组字中先把组字原样收进源文框；无组字时=确认：
+            // 定稿宿主里的译文、清空源文框（下一句继续翻），与视频大键「确认」一致
+            if (composing.isNotEmpty() || !hangulState.isEmpty || shuangpinRaw.isNotEmpty()) {
+                commitComposingRaw()
+            } else {
+                confirmTranslate()
+            }
+            return
+        }
         if (composing.isNotEmpty() || !hangulState.isEmpty) {
             commitComposingRaw()
             return
@@ -1490,6 +1622,18 @@ class ShuxieImeService : InputMethodService() {
                 lockedSyllables = T9Filter.pruneLocks(composing, lockedSyllables)
                 nineSeparators = SeparatorInput.pruneNine(nineSeparators, composing.length)
                 updateComposing()
+            }
+            translateMode -> {
+                // 细条模式且无组字：退格删源文框里光标前一字（有选区删选区），
+                // 删后立即重译；绝不删宿主文字（宿主里是译文预览，不是用户的源文）
+                val et = translateField
+                if (et != null) {
+                    val selStart = et.selectionStart.coerceIn(0, et.text.length)
+                    val selEnd = et.selectionEnd.coerceIn(selStart, et.text.length)
+                    if (selEnd > selStart) et.text.delete(selStart, selEnd)
+                    else if (selStart > 0) et.text.delete(selStart - 1, selStart)
+                }
+                updateTranslateStrip()
             }
             else -> {
                 // 空对子中间退格：一次删掉左右两个符号
@@ -1572,9 +1716,10 @@ class ShuxieImeService : InputMethodService() {
         else -> emptyList()
     }
 
-    /** 全键字母键的长按滑选：中文全拼与英文/德文才有；双拼/五笔/日韩不给（各走各的码）。 */
+    /** 全键字母键的长按滑选：中文全拼、英文、德文、日文罗马字才有（角标按本布局
+     *  第一行从左到右配 1-0，德文 z=6 不再缺位、y 不再误带 6）；双拼/五笔/韩文不给。 */
     private fun fullSlideOptionsFor(ch: Char): Pair<List<String>, ((String) -> Unit)?> {
-        if (settings.lang == Lang.JA || settings.lang == Lang.KO) {
+        if (settings.lang == Lang.KO) {
             return emptyList<String>() to null
         }
         if (settings.lang == Lang.ZH &&
@@ -1585,7 +1730,10 @@ class ShuxieImeService : InputMethodService() {
         }
         val foreign = settings.lang == Lang.EN || settings.lang == Lang.DE
         val accents = if (settings.lang == Lang.DE) deAccentsFor(ch) else emptyList()
-        val opts = FullSlideOptions.options(ch, english = foreign, accents = accents)
+        val opts = FullSlideOptions.options(
+            ch, english = foreign, accents = accents,
+            topRow = FullKeyboardLayout.topRow(settings.lang)
+        )
         if (opts.size < 2) return emptyList<String>() to null
         return opts to { opt -> onFullSlidePick(ch, opt) }
     }
@@ -1611,7 +1759,9 @@ class ShuxieImeService : InputMethodService() {
                 }
             }
             letterLike -> { // EN / DE（含变音字母）
-                if (ForeignSpell.directCommit(settings.enSpellMode)) {
+                if (ForeignSpell.directCommit(settings.enSpellMode) &&
+                    settings.lang != Lang.JA
+                ) {
                     commitComposingRaw()
                     commitText(opt)
                 } else {
@@ -1693,12 +1843,20 @@ class ShuxieImeService : InputMethodService() {
                 }
             }
             settings.lang == Lang.JA -> {
+                // 日文罗马字全键：与英文同骨架走档位——键面大小写跟 shift/caps，
+                // 按键时把大小写真正进组字并吃掉单次 shift（罗马字转假名不分
+                // 大小写，Kana.convert 内部小写化）；0.1.3.0 前这里无视 shift、
+                // 标签卡成大写再也按不回来，是「日文全键不对」的实机毛病之一。
+                val c = if (shiftOn || capsLock) ch.uppercaseChar() else ch
                 if (ch in 'a'..'z' || ch == '-') {
-                    composing += ch
+                    composing += c
+                    val shiftChanged = shiftOn && !capsLock
+                    if (!capsLock) shiftOn = false
                     updateComposing()
+                    if (shiftChanged) rebuildKeyboard()
                 } else {
                     commitComposingRaw()
-                    commitText(ch.toString())
+                    commitText(c.toString())
                 }
             }
             else -> { // EN / DE
@@ -2092,6 +2250,7 @@ class ShuxieImeService : InputMethodService() {
 
     private fun rebuildKeyboard() {
         val area = keyboardArea?: return
+        updateTranslateStrip()
         cancelSlideOptions()
         dismissKeyBubble()
         // 键盘整块重建：旧手写板随视图一起丢弃，引用一并清掉防残留
@@ -2132,31 +2291,44 @@ class ShuxieImeService : InputMethodService() {
             Panel.KEYBOARDS -> buildKeyboardsPanel(area)
             Panel.CUSTOM_SKIN -> buildCustomSkinPanel(area)
             Panel.VOICE -> buildVoicePanel(area)
-            Panel.TRANSLATE -> buildTranslatePanel(area)
             Panel.NONE -> buildKeys(area)
         }
     }
 
+    // 字母页/数字页/符号页切换统一走 KbPages 纯逻辑（符号页优先、保留来路，
+    // 治数字页点「符」切不过符号栏）；只翻页标志、不碰组字与长句尾巴。
+    private fun kbState() = KbPages.State(numericPage, symbolsPage)
+    private fun applyKbPages(state: KbPages.State) {
+        numericPage = state.numericPage; symbolsPage = state.symbolsPage
+    }
+    private fun showSymbolsPage() = applyKbPages(KbPages.showSymbols(kbState()))
+    private fun showNumericPage() = applyKbPages(KbPages.showNumeric(kbState()))
+    private fun backFromSymbolsPage() = applyKbPages(KbPages.backFromSymbols(kbState()))
+    private fun backFromNumericPage() = applyKbPages(KbPages.backFromNumeric(kbState()))
+    private fun resetKbPages() = applyKbPages(KbPages.reset())
+
     private fun buildKeys(area: LinearLayout) {
-        when {
-            numericMode || numericPage -> buildNumericKeys(area)
-            symbolsPage -> buildSymbolKeys(area)
-            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE ->
-            buildNineKeys(area)
-            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.STROKE ->
-            buildStrokeKeys(area)
-            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.HANDWRITING_HALF ->
-            buildHandwritingKeys(area, full = false)
-            settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.HANDWRITING_FULL ->
-            buildHandwritingKeys(area, full = true)
-            else -> buildFullKeys(area)
+        when (KbPages.resolve(numericMode, kbState())) {
+            KbPages.Page.SYMBOLS -> buildSymbolKeys(area)
+            KbPages.Page.NUMERIC -> buildNumericKeys(area)
+            KbPages.Page.LETTERS -> when {
+                settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE ->
+                buildNineKeys(area)
+                settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.STROKE ->
+                buildStrokeKeys(area)
+                settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.HANDWRITING_HALF ->
+                buildHandwritingKeys(area, full = false)
+                settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.HANDWRITING_FULL ->
+                buildHandwritingKeys(area, full = true)
+                else -> buildFullKeys(area)
+            }
         }
     }
 
-    private fun letterRows(): List<String> = when (settings.lang) {
-        Lang.DE -> listOf("qwertzuiop", "asdfghjkl", "yxcvbnm")
-        else -> listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-    }
+    // 全键行序单一口径在 FullKeyboardLayout（纯逻辑）：德文 QWERTZ、
+    // 其余（含日文罗马字）QWERTY；键位序列回归在 FullKeyboardTest。
+    private fun letterRows(): List<String> =
+        FullKeyboardLayout.letterRows(settings.lang)
 
     private fun keyLabel(ch: Char): String = when {
         settings.lang == Lang.KO -> {
@@ -2225,8 +2397,8 @@ class ShuxieImeService : InputMethodService() {
         val keys = ArrayList<Key>()
         keys += Key("符", weight = KeyboardGeometry.FULL_BOTTOM_WEIGHTS[0], func = true,
             desc = "符号，点按打开符号键盘，长按打开数字键盘",
-            longAction = { numericPage = true; rebuildKeyboard() }) {
-            feedback(); symbolsPage = true; rebuildKeyboard()
+            longAction = { showNumericPage(); rebuildKeyboard() }) {
+            feedback(); showSymbolsPage(); rebuildKeyboard()
         }
         keys += Key(
             LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang),
@@ -2320,8 +2492,8 @@ class ShuxieImeService : InputMethodService() {
             )
         }
         columnKey(leftCol, Key("符", func = true, desc = "符号，点按打开符号键盘，长按打开数字键盘",
-            longAction = { numericPage = true; rebuildKeyboard() }) {
-            feedback(); symbolsPage = true; rebuildKeyboard()
+            longAction = { showNumericPage(); rebuildKeyboard() }) {
+            feedback(); showSymbolsPage(); rebuildKeyboard()
         })
 
         // 1/4/7/123 列
@@ -2336,7 +2508,7 @@ class ShuxieImeService : InputMethodService() {
             }
         })
         columnKey(col1, Key("123", func = true, desc = "数字键盘") {
-            feedback(); numericPage = true; rebuildKeyboard()
+            feedback(); showNumericPage(); rebuildKeyboard()
         })
 
         // 2/5/8/空格 列（5 键用折笔形字形「乙」，不用注音符号字形）
@@ -2507,8 +2679,8 @@ class ShuxieImeService : InputMethodService() {
         leftCol.addView(leftInner)
         nineLeftColumn = leftInner
         rebuildNineLeftColumn(leftInner)
-        columnKey(leftCol, Key("符", func = true, desc = "符号") {
-                feedback(); symbolsPage = true; rebuildKeyboard()
+        columnKey(leftCol, Key("符", func = true, desc = "符号，点按打开符号键盘") {
+                feedback(); showSymbolsPage(); rebuildKeyboard()
             })
 
         // 1/4/7/123 列：1 键组字时变分词
@@ -2538,7 +2710,7 @@ class ShuxieImeService : InputMethodService() {
         columnKey(col1, nineKey('4', "GHI"))
         columnKey(col1, nineKey('7', "PQRS"))
         columnKey(col1, Key("123", func = true, desc = "数字键盘") {
-                feedback(); numericPage = true; rebuildKeyboard()
+                feedback(); showNumericPage(); rebuildKeyboard()
             })
 
         // 2/5/8/空格 列
@@ -2793,8 +2965,8 @@ class ShuxieImeService : InputMethodService() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) })
         }
-        columnKey(leftCol, Key("符", func = true, desc = "符号") {
-                feedback(); symbolsPage = true; rebuildKeyboard()
+        columnKey(leftCol, Key("符", func = true, desc = "符号，点按打开符号键盘") {
+                feedback(); showSymbolsPage(); rebuildKeyboard()
             })
         // 1/4/7/返回列（系统数字框无返回时底键为空格左段的标点）
         val col1 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[1])
@@ -2803,7 +2975,7 @@ class ShuxieImeService : InputMethodService() {
         columnKey(col1, digitKey('7'))
         if (numericPage && !numericMode) {
             columnKey(col1, Key("返回", func = true, desc = "返回拼音键盘") {
-                    feedback(); numericPage = false; rebuildKeyboard()
+                    feedback(); backFromNumericPage(); rebuildKeyboard()
                 })
         } else {
             columnKey(col1, Key("-", func = true, desc = "减号") {
@@ -2885,8 +3057,9 @@ class ShuxieImeService : InputMethodService() {
             addRow(grid, keys)
         }
         addRow(area, listOf(
-        Key("返回", weight = Symbols.BOTTOM_WEIGHTS[0], func = true) {
-            feedback(); symbolsPage = false; rebuildKeyboard()
+        Key("返回", weight = Symbols.BOTTOM_WEIGHTS[0], func = true,
+            desc = if (numericMode || numericPage) "返回数字键盘" else "返回字母键盘") {
+            feedback(); backFromSymbolsPage(); rebuildKeyboard()
         },
         Key("空格", sub = "长按语音", weight = Symbols.BOTTOM_WEIGHTS[1],
         desc = "空格，长按语音输入",
@@ -2925,7 +3098,7 @@ class ShuxieImeService : InputMethodService() {
             includeFontPadding = false
             setPadding(dp(14f), dp(6f), dp(14f), dp(4f))
             isClickable = true
-            setOnClickListener { if (panel == Panel.TRANSLATE) cancelTranslateWork(); panel = Panel.NONE; rebuildKeyboard(); rebuildCandidates()}
+            setOnClickListener { panel = Panel.NONE; rebuildKeyboard(); rebuildCandidates()}
         }
         row.addView(back)
         area.addView(row, matchWrap())
@@ -3004,7 +3177,7 @@ class ShuxieImeService : InputMethodService() {
                 }
                 store.saveSettings(settings); rebuildAll()
             }),
-            "快捷翻译" to ("快捷翻译" to { openTranslatePanel() }),
+            "快捷翻译" to ("快捷翻译" to { openTranslateMode() }),
             "按键反馈" to ("按键反馈" to { panel = Panel.MORE; rebuildKeyboard()}),
             "单手" to ("单手 ${when (settings.oneHand) { 1 -> "左"; 2 -> "右"; else -> "关"}}" to {
                 settings.oneHand = (settings.oneHand + 1) % 3
@@ -3407,7 +3580,7 @@ class ShuxieImeService : InputMethodService() {
                                 store.rememberLangForApp(currentPackage, selection.lang)
                             }
                             panel = Panel.NONE
-                            symbolsPage = false
+                            resetKbPages()
                             rebuildAll()
                         }
                     }
@@ -3704,500 +3877,348 @@ class ShuxieImeService : InputMethodService() {
 
 
 
-    // ---------------- 快捷翻译 ----------------
+    // ---------------- 快捷翻译（细条模式，按参考视频形态） ----------------
 
-    private fun ensureTranslateDefaults() {
-        if (settings.translateSourceLang.isBlank()) {
-            settings.translateSourceLang = TranslateLogic.SOURCE_AUTO
-        }
-        if (settings.translateTargetLang.isBlank()) {
-            settings.translateTargetLang =
-                TranslateLogic.suggestedTarget(settings.lang).code
-            store.saveSettings(settings)
-        }
-    }
+    private fun pairLang(): Lang =
+        Lang.fromCode(TranslateLogic.sanitizePair(settings.translatePair))
 
     private fun cancelTranslateWork() {
         translateSession++
         translateBusy = false
-        translateEditing = false
         TranslateEngine.cancel()
     }
 
-    private fun markTranslateSourceEdited(
-        status: String = "源文已改，点「翻译」重新翻译"
-    ) {
-        translateCapturedComposingLen = 0
-        translateResultText = ""
-        translateStatusText = status
-    }
-
-    /** 当前组字的可读文本（不是拼音码/数字码）：翻译与显示用。 */
-    private fun readableComposingText(): String {
-        if (composing.isEmpty()) return ""
-        return when (settings.lang) {
-            Lang.ZH -> when (settings.keyboardMode) {
-                KeyboardMode.WUBI, KeyboardMode.STROKE ->
-                    candidates.firstOrNull()?.word ?: ""
-                else -> {
-                    val committed = ComposingCommit.chinese(
-                        composing, candidates,
-                        settings.keyboardMode == KeyboardMode.NINE
-                    ).replace("'", "")
-                    if (committed.isNotEmpty() && committed != composing) {
-                        committed
-                    } else {
-                        candidates.firstOrNull()?.word ?: ""
-                    }
-                }
-            }
-            Lang.JA -> Kana.finalize(composing)
-            Lang.KO -> hangulState.display()
-            else -> composing
-        }
-    }
-
-    private fun openTranslatePanel() {
-        ensureTranslateDefaults()
-        val composedText = if (composing.isNotEmpty()) readableComposingText() else ""
-        val selectedText = try {
-            ic()?.getSelectedText(0)?.toString()
-        } catch (e: Exception) {
-            null
-        }
-        translateSourceText = TranslateLogic.takeSource(composedText, selectedText)
-        translateCapturesBind(composedText)
-        translateResultText = ""
-        translateBusy = false
-        translateEditing = false
-        translateStatusText = if (translateSourceText.isBlank()) {
-            "没有可翻译的文字：先在键盘上打字组字，或在宿主 App 里选中文字，再打开快捷翻译"
-        } else {
-            "已取到文字，选好源/目标语言后点「翻译」"
-        }
-        translateSession++
-        panel = Panel.TRANSLATE
-        rebuildKeyboard()
-        rebuildCandidates()
-    }
-
-    private fun translateCapturesBind(composedText: String) {
-        translateCapturedComposingLen =
-            if (composedText.isNotBlank()) composing.length else 0
-    }
-
-    private fun buildTranslatePanel(area: LinearLayout) {
-        ensureTranslateDefaults()
-        val sk = skin()
-        val scroll = ScrollView(this)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(col)
-        area.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-        if (translateEditing) {
-            buildTranslateEdit(col)
+    /** 程序化改源文框文本：同步标记防 TextWatcher 重复触发重译。 */
+    private fun setTranslateFieldText(text: String, cursor: Int? = null) {
+        val et = translateField ?: run {
+            translateSourceText = text
             return
         }
-        panelTitle(col, "快捷翻译")
-
-        fun infoBox(
-            text: String, heightDp: Float, bg: Int, color: Int,
-            desc: String, bold: Boolean = false
-        ): TextView = TextView(this).apply {
-            this.text = text
-            textSize = fitTextSp(Design.TEXT_PANEL_ITEM * settings.fontScale, heightDp)
-            applyFont(medium = bold)
-            setTextColor(color)
-            gravity = Gravity.CENTER_VERTICAL
-            maxLines = 3
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            includeFontPadding = false
-            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
-            background = pressedBackground(bg, dp(Design.RADIUS_CARD).toFloat(), stroke = true)
-            contentDescription = desc
-        }.also {
-            it.layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)
-            ).apply { setMargins(dp(6f), dp(3f), dp(6f), dp(3f)) }
+        translateSyncing = true
+        try {
+            et.setText(text)
+        } finally {
+            translateSyncing = false
         }
-
-        fun chip(label: String, desc: String, weight: Float, action: () -> Unit): TextView =
-            TextView(this).apply {
-                text = label
-                textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 38f)
-                applyFont(medium = true)
-                setTextColor(sk.candidateText)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                setSingleLine(true)
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                includeFontPadding = false
-                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-                background = pressedBackground(
-                    skin().funcKeyBg, dp(Design.RADIUS_PILL).toFloat(), stroke = true
-                )
-                isClickable = true
-                contentDescription = desc
-                setOnClickListener { feedback(); action() }
-            }.also {
-                it.layoutParams = LinearLayout.LayoutParams(
-                    0, dp(38f), weight
-                ).apply { setMargins(dp(3f), dp(3f), dp(3f), dp(3f)) }
-            }
-
-        fun actionButton(
-            label: String, weight: Float, filled: Boolean, action: () -> Unit
-        ): TextView = TextView(this).apply {
-            text = label
-            textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 38f)
-            applyFont(medium = true)
-            setTextColor(if (filled) sk.accent else skin().funcKeyText)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            setSingleLine(true)
-            includeFontPadding = false
-            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-            background = pressedBackground(
-                if (filled) Design.accentSoft(sk) else skin().funcKeyBg,
-                dp(Design.RADIUS_CARD).toFloat(), stroke = true
-            )
-            isClickable = true
-            contentDescription = label
-            setOnClickListener { feedback(); action() }
-        }.also {
-            it.layoutParams = LinearLayout.LayoutParams(
-                0, dp(38f), weight
-            ).apply { setMargins(dp(3f), dp(3f), dp(3f), dp(3f)) }
+        translateSourceText = text
+        val pos = (cursor ?: text.length).coerceIn(0, text.length)
+        try {
+            et.setSelection(pos)
+        } catch (_: Exception) {
         }
-
-        // 源文框：取词顺序是当前组字 → 宿主选区（openTranslatePanel 定），这里只展示
-        col.addView(infoBox(
-            translateSourceText.ifBlank {
-                "（没有可翻译的文字：先在键盘上组字，或在宿主 App 里选中文字，再打开快捷翻译）"
-            },
-            48f, sk.keyBg,
-            if (translateSourceText.isBlank()) Design.textTertiary(sk) else sk.keyText,
-            "源文"
-        ))
-
-        // 语言行：源语言（点按循环 自动/中文/English/Deutsch/日本語/한국어）
-        // ⇄ 一键互换源与目标（源文不变）目标语言（点按循环五种语言）
-        val langRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        langRow.addView(chip(
-            "源：" + TranslateLogic.sourceLabel(settings.translateSourceLang) + " ▾",
-            "源语言，点按切换", 1.25f
-        ) {
-            settings.translateSourceLang =
-                TranslateLogic.cycleSource(settings.translateSourceLang)
-            store.saveSettings(settings)
-            translateResultText = ""
-            translateStatusText = "已切换源语言（源文不变），点「翻译」重新翻译"
-            rebuildKeyboard()
-        })
-        langRow.addView(chip("⇄", "互换源语言和目标语言", 0.55f) {
-            val swapped = TranslateLogic.swap(
-                settings.translateSourceLang, settings.translateTargetLang,
-                translateSourceText, settings.lang
-            )
-            settings.translateSourceLang = swapped.first
-            settings.translateTargetLang = swapped.second
-            store.saveSettings(settings)
-            translateResultText = ""
-            translateStatusText = "已互换源/目标语言（源文不变），点「翻译」重新翻译"
-            rebuildKeyboard()
-        })
-        langRow.addView(chip(
-            "目标：" + TranslateLogic.targetLabel(settings.translateTargetLang) + " ▾",
-            "目标语言，点按切换", 1.25f
-        ) {
-            settings.translateTargetLang = TranslateLogic.cycleTarget(
-                settings.translateTargetLang,
-                TranslateLogic.suggestedTarget(settings.lang)
-            )
-            store.saveSettings(settings)
-            translateResultText = ""
-            translateStatusText = "已切换目标语言（源文不变），点「翻译」重新翻译"
-            rebuildKeyboard()
-        })
-        col.addView(langRow, matchWrap())
-
-        // 动作行：翻译 / 改源文 / 清空
-        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actionRow.addView(actionButton(
-            if (translateBusy) "翻译中…" else "翻译", 1.3f, true
-        ) { startTranslate() })
-        actionRow.addView(actionButton("改源文", 0.9f, false) {
-            translateEditing = true
-            rebuildKeyboard()
-        })
-        actionRow.addView(actionButton("清空", 0.8f, false) {
-            translateSourceText = ""
-            markTranslateSourceEdited("已清空源文")
-            rebuildKeyboard()
-        })
-        col.addView(actionRow, matchWrap())
-
-        // 状态行：加载中/失败/无文本/不支持都写在这里，不静默
-        col.addView(TextView(this).apply {
-            text = translateStatusText.ifBlank {
-                "端上翻译：首次使用某个语言对需联网下载模型，之后离线可用；点译文插入光标处"
-            }
-            textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 26f)
-            applyFont()
-            setTextColor(Design.textSecondary(sk))
-            includeFontPadding = false
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(10f), dp(2f), dp(10f), dp(2f))
-            contentDescription = "翻译状态"
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(30f)
-        ).apply { setMargins(dp(6f), dp(1f), dp(6f), dp(1f)) })
-
-        // 译文框：译好后点按插入到光标处
-        val resultBox = infoBox(
-            translateResultText.ifBlank { "译文会显示在这里，译好后点按插入到光标处" },
-            48f,
-            if (translateResultText.isBlank()) sk.keyBg else Design.accentSoft(sk),
-            if (translateResultText.isBlank()) Design.textTertiary(sk) else sk.candidateText,
-            "译文", bold = translateResultText.isNotBlank()
-        )
-        if (translateResultText.isNotBlank()) {
-            resultBox.isClickable = true
-            resultBox.setOnClickListener { feedback(); insertTranslation() }
-        }
-        col.addView(resultBox)
     }
 
-    /** 改源文迷你键盘：编辑拉丁字母源文（中文/日文/韩文源文经组字或选区取得，
-     *  要改这类文字关面板在键盘上组字/选好后重开取词）。仍在锁定高内。 */
-    private fun buildTranslateEdit(col: LinearLayout) {
-        val sk = skin()
-        fun appendSource(s: String) {
-            translateSourceText =
-                (translateSourceText + s).take(TranslateLogic.MAX_SOURCE_CHARS)
-            markTranslateSourceEdited()
-            rebuildKeyboard()
-        }
-        fun miniKey(
-            label: String, weight: Float, func: Boolean = true, action: () -> Unit
-        ): TextView = TextView(this).apply {
-            text = label
-            textSize = fitTextSp(Design.TEXT_PANEL_ITEM * settings.fontScale, 34f)
-            applyFont(medium = func)
-            setTextColor(if (func) sk.funcKeyText else sk.keyText)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            setSingleLine(true)
-            includeFontPadding = false
-            background = pressedBackground(
-                if (func) sk.funcKeyBg else sk.keyBg,
-                dp(Design.RADIUS_CARD).toFloat(), stroke = true
-            )
-            isClickable = true
-            contentDescription = label
-            setOnClickListener { feedback(); action() }
-        }.also {
-            it.layoutParams = LinearLayout.LayoutParams(
-                0, dp(34f), weight
-            ).apply { setMargins(dp(2f), dp(2f), dp(2f), dp(2f)) }
-        }
-        fun miniRow(block: (LinearLayout) -> Unit) {
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            block(row)
-            col.addView(row, matchWrap())
-        }
-        val headRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        headRow.addView(TextView(this).apply {
-            text = "编辑源文"
-            textSize = Design.TEXT_PANEL_TITLE * settings.fontScale
-            applyFont(medium = true)
-            setTextColor(sk.candidateText)
-            includeFontPadding = false
-            setPadding(dp(10f), dp(4f), dp(4f), dp(4f))
-            contentDescription = "编辑源文"
-        }, LinearLayout.LayoutParams(
-            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
-        ))
-        headRow.addView(miniKey("清空", 0.9f) {
-            translateSourceText = ""
-            markTranslateSourceEdited("源文已清空")
-            rebuildKeyboard()
-        })
-        headRow.addView(miniKey("完成", 0.9f, func = false) {
-            translateEditing = false
-            rebuildKeyboard()
-        })
-        col.addView(headRow, matchWrap())
-        col.addView(TextView(this).apply {
-            text = translateSourceText.ifBlank { "（空，点下面的字母键输入）" }
-            textSize = fitTextSp(Design.TEXT_PANEL_ITEM * settings.fontScale, 40f)
-            applyFont()
-            setTextColor(
-                if (translateSourceText.isBlank()) Design.textTertiary(sk) else sk.keyText
-            )
-            gravity = Gravity.CENTER_VERTICAL
-            maxLines = 2
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            includeFontPadding = false
-            setPadding(dp(10f), dp(6f), dp(10f), dp(6f))
-            background = pressedBackground(
-                sk.keyBg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
-            )
-            contentDescription = "正在编辑的源文"
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)
-        ).apply { setMargins(dp(6f), dp(3f), dp(6f), dp(3f)) })
-        miniRow { row ->
-            "qwertyuiop".forEach { ch ->
-                row.addView(miniKey(ch.toString(), 1f, func = false) {
-                    appendSource(ch.toString())
-                })
-            }
-        }
-        miniRow { row ->
-            "asdfghjkl".forEach { ch ->
-                row.addView(miniKey(ch.toString(), 1f, func = false) {
-                    appendSource(ch.toString())
-                })
-            }
-        }
-        miniRow { row ->
-            "zxcvbnm".forEach { ch ->
-                row.addView(miniKey(ch.toString(), 1f, func = false) {
-                    appendSource(ch.toString())
-                })
-            }
-            row.addView(miniKey("空格", 1.8f) { appendSource(" ") })
-            row.addView(miniKey("⌫", 1.2f) {
-                if (translateSourceText.isNotEmpty()) {
-                    translateSourceText = translateSourceText.dropLast(1)
-                    markTranslateSourceEdited()
-                }
-                rebuildKeyboard()
-            })
-        }
-        col.addView(TextView(this).apply {
-            text = "拉丁字母在这里输入；中文/日文/韩文源文在键盘上组字或选中后重开取词"
-            textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 22f)
-            applyFont()
-            setTextColor(Design.textTertiary(sk))
-            includeFontPadding = false
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(10f), dp(2f), dp(10f), dp(2f))
-            contentDescription = "编辑说明"
-        }, matchWrap())
-    }
-
-    private fun startTranslate() {
-        if (translateBusy) return
-        ensureTranslateDefaults()
-        val source = TranslateLogic.resolveSource(
-            settings.translateSourceLang, translateSourceText, settings.lang
-        )
-        val target = Lang.fromCode(
-            TranslateLogic.sanitizeTarget(
-                settings.translateTargetLang,
-                TranslateLogic.suggestedTarget(settings.lang)
-            )
-        )
-        val problem = TranslateLogic.problem(source, target, translateSourceText)
-        if (problem != null) {
-            translateStatusText = when (problem) {
-                TranslateLogic.Problem.EMPTY ->
-                    "没有可翻译的文字：先在键盘上组字，或在宿主 App 里选中文字"
-                TranslateLogic.Problem.TOO_LONG ->
-                    "文字太长（超过 ${TranslateLogic.MAX_SOURCE_CHARS} 字），请缩短后再翻"
-                TranslateLogic.Problem.SAME_LANG ->
-                    "源语言和目标语言相同（${TranslateLogic.langLabel(source)}），点目标语言换一个"
-                TranslateLogic.Problem.UNSUPPORTED ->
-                    "这个语言对不支持，换个源/目标语言组合试试"
-            }
-            rebuildKeyboard()
+    /** 把一段文字插进源文框光标处（选区替换选区），随后整句重译。超长只收能装下的部分。 */
+    private fun appendToTranslateSource(text: String) {
+        if (!translateMode || text.isEmpty()) return
+        val et = translateField ?: return
+        val cur = et.text.toString()
+        val start = et.selectionStart.coerceIn(0, cur.length)
+        val end = et.selectionEnd.coerceIn(start, cur.length)
+        val room = TranslateLogic.MAX_SOURCE_CHARS - (cur.length - (end - start))
+        if (room <= 0) {
+            Toast.makeText(
+                this,
+                "源文太长（超过 ${TranslateLogic.MAX_SOURCE_CHARS} 字），请删短后继续",
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
-        val token = ++translateSession
-        translateBusy = true
-        translateResultText = ""
-        translateStatusText = "翻译中（${TranslateLogic.langLabel(source)} → " +
-            "${TranslateLogic.langLabel(target)}）…"
-        rebuildKeyboard()
-        TranslateEngine.translate(
-            source, target, translateSourceText,
-            onProgress = { msg ->
-                handler.post {
-                    if (token == translateSession && panel == Panel.TRANSLATE) {
-                        translateStatusText = msg
-                        rebuildKeyboard()
-                    }
-                }
-            },
-            onSuccess = { result ->
-                handler.post {
-                    if (token != translateSession) return@post
-                    translateBusy = false
-                    translateResultText = result
-                    translateStatusText = "点译文插入到光标处"
-                    if (panel == Panel.TRANSLATE) rebuildKeyboard()
-                }
-            },
-            onError = { msg ->
-                handler.post {
-                    if (token != translateSession) return@post
-                    translateBusy = false
-                    translateStatusText = "翻译失败：$msg。首次使用需联网下载模型；" +
-                        "若该语言对没有端上模型，换个组合试试（如经英文中转）。"
-                    if (panel == Panel.TRANSLATE) rebuildKeyboard()
-                }
-            }
-        )
+        val ins = text.take(room)
+        translateSyncing = true
+        try {
+            et.text.replace(start, end, ins)
+        } finally {
+            translateSyncing = false
+        }
+        translateSourceText = et.text.toString()
+        try {
+            et.setSelection(start + ins.length)
+        } catch (_: Exception) {
+        }
+        scheduleTranslate()
+        updateTranslateStrip()
+    }
+
+    private fun clearTranslateSource() {
+        setTranslateFieldText("")
+        scheduleTranslate()
+        updateTranslateStrip()
     }
 
     /**
-     * 插入译文：源文来自组字时，译文经 InputConnection.commitText 整体替换
-     * 宿主侧正在组的那段（同选词上屏路径）；内部组字状态按 planInsert 的
-     * 消耗规则结算——捕获的源组字整段消耗、锁定与隔断同步清除，不留对不齐
-     * 的锁、不复活已替换的尾巴。源文来自选区时 commitText 替换选区。
+     * 源文变化后整句重译：译文以 setComposingText 写进宿主组字区（下划线预览，
+     * 与普通组字同一通道，确认时 finishComposingText 即定稿上屏）。
+     * 翻译期间宿主停留上一版译文（视频一致）；源文清空则清预览；
+     * 翻译失败只 Toast 明说原因、保留上一版预览，绝不编造译文。
+     * 迟到回调用会话代数丢弃，快速连打时以最后一次源文为准。
      */
-    private fun insertTranslation() {
-        val result = translateResultText
-        if (result.isBlank() || translateBusy) return
-        cancelTranslateWork()
-        val consumed = if (translateCapturedComposingLen > 0) {
-            translateCapturedComposingLen.coerceIn(0, composing.length)
-        } else {
-            composing.length
+    private fun scheduleTranslate() {
+        if (!translateMode) return
+        val source = translateSourceText
+        val token = ++translateSession
+        if (source.isBlank()) {
+            translateBusy = false
+            if (translatePreviewText.isNotEmpty()) {
+                translatePreviewText = ""
+                translatePreviewFor = ""
+                ic()?.setComposingText("", 1)
+                ic()?.finishComposingText()
+            }
+            updateTranslateStrip()
+            return
         }
-        val plan = TranslateLogic.planInsert(
-            composing, consumed, lockedSyllables, nineSeparators
+        val (sourceLang, targetLang) =
+            TranslateLogic.pairDirection(pairLang(), source, settings.lang)
+        val problem = TranslateLogic.problem(sourceLang, targetLang, source)
+        if (problem != null) {
+            translateBusy = false
+            if (problem == TranslateLogic.Problem.TOO_LONG) {
+                Toast.makeText(
+                    this,
+                    "源文太长（超过 ${TranslateLogic.MAX_SOURCE_CHARS} 字），请删短后继续",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            updateTranslateStrip()
+            return
+        }
+        translateBusy = true
+        updateTranslateStrip()
+        TranslateEngine.translate(
+            sourceLang, targetLang, source,
+            onProgress = { _ -> },
+            onSuccess = { result ->
+                handler.post {
+                    if (token != translateSession || !translateMode) return@post
+                    translateBusy = false
+                    translatePreviewText = result
+                    translatePreviewFor = source
+                    ic()?.setComposingText(result, 1)
+                    updateTranslateStrip()
+                }
+            },
+            onError = { error ->
+                handler.post {
+                    if (token != translateSession || !translateMode) return@post
+                    translateBusy = false
+                    Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+                    updateTranslateStrip()
+                }
+            }
         )
-        ic()?.commitText(maybeTraditional(result), 1)
-        composing = plan.remaining
-        lockedSyllables = plan.locked
-        nineSeparators = plan.separators
-        editSegment = null
-        editFresh = false
-        if (settings.lang == Lang.ZH &&
-            settings.keyboardMode == KeyboardMode.SHUANGPIN
-        ) {
-            shuangpinRaw = if (composing.isEmpty()) "" else Shuangpin.encode(composing)
+    }
+
+    /** 同步细条外观：语言对标签、源文框占位语/文字色、清空×或转圈、关闭/确认。 */
+    private fun updateTranslateStrip() {
+        val row = translateStripRow ?: return
+        row.visibility = if (translateMode) View.VISIBLE else View.GONE
+        if (!translateMode) return
+        val sk = skin()
+        row.background = null
+        val other = pairLang()
+        translatePairView?.apply {
+            text = TranslateLogic.pairShort(other) + " ⌄"
+            setTextColor(sk.accent)
         }
-        candidates = emptyList()
-        translateResultText = ""
-        translateStatusText = ""
+        translateField?.apply {
+            hint = TranslateLogic.placeholder(other)
+            if (text.toString() != translateSourceText) {
+                translateSyncing = true
+                try {
+                    setText(translateSourceText)
+                    setSelection(text.length)
+                } catch (_: Exception) {
+                } finally {
+                    translateSyncing = false
+                }
+            }
+            setTextColor(sk.keyText)
+            setHintTextColor(Design.textTertiary(sk))
+            background = pressedBackground(
+                sk.keyBg, dp(Design.RADIUS_PILL).toFloat(), stroke = true
+            )
+        }
+        translateClearView?.apply {
+            visibility = if (!translateBusy && translateSourceText.isNotEmpty()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            setTextColor(Design.textTertiary(sk))
+        }
+        translateSpinner?.visibility = if (translateBusy) View.VISIBLE else View.GONE
+        translateActionView?.apply {
+            val hasText = translateSourceText.isNotBlank()
+            text = if (hasText) "确认" else "关闭"
+            contentDescription = if (hasText) "确认翻译结果" else "关闭快捷翻译"
+            setTextColor(sk.accent)
+        }
+    }
+
+    /** 「选择语言」弹窗（视频形态）：中英/中日/中韩互译单选 + 取消，选中即换语言对并重译（源文不变）。 */
+    private fun showTranslatePairPopup() {
+        translatePairPopup?.dismiss()
+        val sk = skin()
+        val current = pairLang()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = pressedBackground(
+                sk.bg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
+            )
+            setPadding(dp(16f), dp(12f), dp(16f), dp(10f))
+        }
+        card.addView(TextView(this).apply {
+            text = "选择语言"
+            textSize = 16f * settings.fontScale
+            applyFont(medium = true)
+            setTextColor(sk.keyText)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setPadding(0, 0, 0, dp(8f))
+        })
+        for (other in TranslateLogic.PAIR_OTHERS) {
+            val selected = other == current
+            val rowView = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                setPadding(dp(4f), dp(11f), dp(4f), dp(11f))
+                background = pressedBackground(
+                    Color.TRANSPARENT, dp(Design.RADIUS_KEY).toFloat()
+                )
+                contentDescription = TranslateLogic.pairLabel(other)
+            }
+            rowView.addView(TextView(this).apply {
+                text = TranslateLogic.pairLabel(other)
+                textSize = 15f * settings.fontScale
+                applyFont()
+                setTextColor(sk.keyText)
+                includeFontPadding = false
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            rowView.addView(TextView(this).apply {
+                text = if (selected) "◉" else "○"
+                textSize = 17f * settings.fontScale
+                setTextColor(if (selected) sk.accent else Design.textTertiary(sk))
+                includeFontPadding = false
+            })
+            rowView.setOnClickListener {
+                feedback()
+                settings.translatePair = other.code
+                store.saveSettings(settings)
+                translatePairPopup?.dismiss()
+                updateTranslateStrip()
+                scheduleTranslate()
+            }
+            card.addView(rowView)
+        }
+        card.addView(TextView(this).apply {
+            text = "取消"
+            textSize = 15f * settings.fontScale
+            applyFont(medium = true)
+            setTextColor(sk.accent)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            isClickable = true
+            setPadding(0, dp(10f), 0, dp(4f))
+            setOnClickListener { feedback(); translatePairPopup?.dismiss() }
+        })
+        val popup = PopupWindow(card, dp(248f), ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.isOutsideTouchable = true
+        translatePairPopup = popup
+        val anchor = translateStripRow
+        if (anchor != null && anchor.isAttachedToWindow) {
+            val xoff = (anchor.width - dp(248f) - dp(8f)).coerceAtLeast(0)
+            popup.showAsDropDown(anchor, xoff, dp(2f))
+        }
+    }
+
+    /**
+     * 开启快捷翻译细条（工具箱入口）。已开着时再点工具箱里的快捷翻译＝关闭
+     * （与细条「关闭」同一条路径）。开启时清掉宿主侧正在显示的拼音组字
+     * （置空组字再结束组字，不把拼音误上屏），主键盘保持原样照常打字。
+     */
+    private fun openTranslateMode() {
+        if (translateMode) {
+            closeTranslate()
+            return
+        }
+        translatePairPopup?.dismiss()
         panel = Panel.NONE
-        updateComposing()
+        translateSession++
+        translateBusy = false
+        translatePreviewText = ""
+        translatePreviewFor = ""
+        translateMode = true
+        setTranslateFieldText("")
+        ic()?.setComposingText("", 1)
+        ic()?.finishComposingText()
         rebuildKeyboard()
-        Toast.makeText(this, "译文已插入", Toast.LENGTH_SHORT).show()
+        rebuildCandidates()
+        updateTranslateStrip()
+    }
+
+    /**
+     * 「确认」：把宿主里的译文组字定稿上屏，清空源文框回到「关闭」，留在模式内
+     * 可接着翻下一句（视频：确认后细条回占位语、按钮回「关闭」）。
+     * 若还有组字没选，先把组字原样收进源文框并等重译，本次不确认。
+     */
+    private fun confirmTranslate() {
+        if (!translateMode) return
+        if (composing.isNotEmpty() || !hangulState.isEmpty || shuangpinRaw.isNotEmpty()) {
+            commitComposingRaw()
+            return
+        }
+        cancelTranslateWork()
+        ic()?.finishComposingText()
+        translatePreviewText = ""
+        translatePreviewFor = ""
+        setTranslateFieldText("")
+        updateTranslateStrip()
+    }
+
+    /**
+     * 「关闭」：退出细条模式。已有译文预览先定稿上屏不丢字；若还有未选组字，
+     * 按普通路径原样上屏（模式已关，commitComposingRaw 走宿主）。源文框清空。
+     */
+    private fun closeTranslate() {
+        if (!translateMode) return
+        translatePairPopup?.dismiss()
+        cancelTranslateWork()
+        val hadPreview = translatePreviewText.isNotEmpty()
+        translateMode = false
+        if (hadPreview) ic()?.finishComposingText()
+        translatePreviewText = ""
+        translatePreviewFor = ""
+        if (composing.isNotEmpty() || !hangulState.isEmpty ||
+            shuangpinRaw.isNotEmpty()
+        ) {
+            commitComposingRaw()
+        }
+        setTranslateFieldText("")
+        updateTranslateStrip()
+        rebuildCandidates()
+        rebuildKeyboard()
+    }
+
+    /**
+     * 会话收尾（失焦/切输入框/隐藏键盘）：停任务、关弹窗、清源文与预览。
+     * finishPreview=true 时先把译文预览定稿（不丢已翻好的句子）；
+     * 切到新输入框时旧预览随旧编辑器一并失效，不定稿。
+     */
+    private fun teardownTranslateSession(finishPreview: Boolean) {
+        if (!translateMode) return
+        translatePairPopup?.dismiss()
+        cancelTranslateWork()
+        translateMode = false
+        if (finishPreview && translatePreviewText.isNotEmpty()) {
+            ic()?.finishComposingText()
+        }
+        translatePreviewText = ""
+        translatePreviewFor = ""
+        setTranslateFieldText("")
+        updateTranslateStrip()
     }
 
     // ---------------- 语音输入 ----------------

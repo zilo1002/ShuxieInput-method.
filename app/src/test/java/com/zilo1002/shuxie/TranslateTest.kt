@@ -40,95 +40,84 @@ class TranslateTest {
     }
 
     @Test
-    fun resolveSourceManualWinsAutoFallsBack() {
-        // 手动锁定的源语言优先于检测
+    fun pairLabelsAndPlaceholdersMatchVideo() {
+        // 「选择语言」弹窗三项（视频原样）
+        assertEquals("中英互译", TranslateLogic.pairLabel(Lang.EN))
+        assertEquals("中日互译", TranslateLogic.pairLabel(Lang.JA))
+        assertEquals("中韩互译", TranslateLogic.pairLabel(Lang.KO))
+        // 细条语言对标签
+        assertEquals("中⇄英", TranslateLogic.pairShort(Lang.EN))
+        assertEquals("中⇄日", TranslateLogic.pairShort(Lang.JA))
+        assertEquals("中⇄韩", TranslateLogic.pairShort(Lang.KO))
+        // 源文框占位语（视频：英文、韩文两版可见，日文版同式）
+        assertEquals("输入要翻译的中文或英文", TranslateLogic.placeholder(Lang.EN))
+        assertEquals("输入要翻译的中文或日文", TranslateLogic.placeholder(Lang.JA))
+        assertEquals("输入要翻译的中文或韩文", TranslateLogic.placeholder(Lang.KO))
+        assertEquals(listOf(Lang.EN, Lang.JA, Lang.KO), TranslateLogic.PAIR_OTHERS)
+    }
+
+    @Test
+    fun sanitizePairDefaultsToEnglish() {
+        assertEquals("en", TranslateLogic.sanitizePair(null))
+        assertEquals("en", TranslateLogic.sanitizePair(""))
+        assertEquals("en", TranslateLogic.sanitizePair("de"))
+        assertEquals("en", TranslateLogic.sanitizePair("zh"))
+        assertEquals("en", TranslateLogic.sanitizePair("auto"))
+        assertEquals("ja", TranslateLogic.sanitizePair("ja"))
+        assertEquals("ko", TranslateLogic.sanitizePair("ko"))
+        assertEquals(Lang.JA, TranslateLogic.pairOther("ja"))
+        assertEquals(Lang.EN, TranslateLogic.pairOther("xx"))
+    }
+
+    @Test
+    fun pairDirectionBothWaysInPair() {
+        // 中文源文 → 中译外（视频三段演示全是这个方向）
         assertEquals(
-            Lang.EN,
-            TranslateLogic.resolveSource("en", "こんにちは", Lang.ZH)
+            Lang.ZH to Lang.EN,
+            TranslateLogic.pairDirection(Lang.EN, "你看快捷翻译是这样的", Lang.ZH)
         )
-        // 自动检测
         assertEquals(
-            Lang.ZH,
-            TranslateLogic.resolveSource("auto", "你好世界", Lang.EN)
-        )
-        // 判不出回退当前键盘语言
-        assertEquals(
-            Lang.KO,
-            TranslateLogic.resolveSource("auto", "12345", Lang.KO)
+            Lang.ZH to Lang.JA,
+            TranslateLogic.pairDirection(Lang.JA, "你看快捷翻译是这样的", Lang.ZH)
         )
         assertEquals(
-            Lang.JA,
-            TranslateLogic.resolveSource(null, "", Lang.JA)
+            Lang.ZH to Lang.KO,
+            TranslateLogic.pairDirection(Lang.KO, "你看快捷翻译是这样的", Lang.ZH)
         )
-        // 非法代码当自动
+        // 对方语言源文 → 外译中
         assertEquals(
-            Lang.ZH,
-            TranslateLogic.resolveSource("fr", "你好", Lang.EN)
+            Lang.EN to Lang.ZH,
+            TranslateLogic.pairDirection(Lang.EN, "look at the quick translation", Lang.ZH)
+        )
+        assertEquals(
+            Lang.JA to Lang.ZH,
+            TranslateLogic.pairDirection(Lang.JA, "こんにちは世界", Lang.ZH)
+        )
+        assertEquals(
+            Lang.KO to Lang.ZH,
+            TranslateLogic.pairDirection(Lang.KO, "안녕하세요 세계", Lang.ZH)
         )
     }
 
     @Test
-    fun suggestedTargetAndCycles() {
-        assertEquals(Lang.EN, TranslateLogic.suggestedTarget(Lang.ZH))
-        assertEquals(Lang.ZH, TranslateLogic.suggestedTarget(Lang.EN))
-        assertEquals(Lang.ZH, TranslateLogic.suggestedTarget(Lang.DE))
-        assertEquals(Lang.ZH, TranslateLogic.suggestedTarget(Lang.JA))
-        assertEquals(Lang.ZH, TranslateLogic.suggestedTarget(Lang.KO))
-
-        // 源语言循环：自动→中→英→德→日→韩→自动
-        assertEquals("zh", TranslateLogic.cycleSource("auto"))
-        assertEquals("en", TranslateLogic.cycleSource("zh"))
-        assertEquals("de", TranslateLogic.cycleSource("en"))
-        assertEquals("ja", TranslateLogic.cycleSource("de"))
-        assertEquals("ko", TranslateLogic.cycleSource("ja"))
-        assertEquals("auto", TranslateLogic.cycleSource("ko"))
-        assertEquals("zh", TranslateLogic.cycleSource("fr"))
-        assertEquals("zh", TranslateLogic.cycleSource(null))
-
-        // 目标语言循环五种并回绕
-        assertEquals("en", TranslateLogic.cycleTarget("zh", Lang.EN))
-        assertEquals("zh", TranslateLogic.cycleTarget("ko", Lang.EN))
-        assertEquals("de", TranslateLogic.cycleTarget("", Lang.EN))
-        assertEquals("en", TranslateLogic.cycleTarget("xx", Lang.ZH))
-    }
-
-    @Test
-    fun sanitize() {
-        assertEquals("auto", TranslateLogic.sanitizeSource(null))
-        assertEquals("auto", TranslateLogic.sanitizeSource(""))
-        assertEquals("auto", TranslateLogic.sanitizeSource("fr"))
-        assertEquals("de", TranslateLogic.sanitizeSource("de"))
-        assertEquals("en", TranslateLogic.sanitizeTarget(null, Lang.EN))
-        assertEquals("ja", TranslateLogic.sanitizeTarget("ja", Lang.EN))
-        assertEquals("中文", TranslateLogic.langLabel(Lang.ZH))
-        assertEquals("Deutsch", TranslateLogic.langLabel(Lang.DE))
-        assertEquals("自动", TranslateLogic.sourceLabel("auto"))
-    }
-
-    @Test
-    fun swapResolvesAutoAndKeepsPair() {
-        // 源=自动（中文文本）→ 实际语言 ZH，与目标 EN 互换为 EN←ZH
+    fun pairDirectionFallbacks() {
+        // 判不出（纯数字/符号）：当前键盘语言就是对方语言时按外译中，否则中译外
         assertEquals(
-            "en" to "zh",
-            TranslateLogic.swap("auto", "en", "你好世界", Lang.ZH)
-        )
-        // 已锁定的直接互换
-        assertEquals(
-            "en" to "de",
-            TranslateLogic.swap("de", "en", "hallo welt", Lang.ZH)
+            Lang.EN to Lang.ZH,
+            TranslateLogic.pairDirection(Lang.EN, "12345", Lang.EN)
         )
         assertEquals(
-            "zh" to "en",
-            TranslateLogic.swap("en", "zh", "hello world", Lang.EN)
+            Lang.ZH to Lang.EN,
+            TranslateLogic.pairDirection(Lang.EN, "12345", Lang.ZH)
         )
-        // 互换后源语言（新值）应等于互换前的目标语言：再互换一次回到原对
-        val once = TranslateLogic.swap("auto", "en", "你好世界", Lang.ZH)
-        val twice = TranslateLogic.swap(once.first, once.second, "你好世界", Lang.ZH)
-        assertEquals("zh" to "en", twice)
-        // 目标未选（空）按建议：当前中文键盘建议英文
         assertEquals(
-            "en" to "zh",
-            TranslateLogic.swap("zh", "", "你好", Lang.ZH)
+            Lang.ZH to Lang.JA,
+            TranslateLogic.pairDirection(Lang.JA, "", Lang.ZH)
+        )
+        // 对子之外的第三语言：含汉字按中译外、拉丁串按外译中（英德粗判不串语言对）
+        assertEquals(
+            Lang.KO to Lang.ZH,
+            TranslateLogic.pairDirection(Lang.KO, "hello world today", Lang.ZH)
         )
     }
 
@@ -136,9 +125,8 @@ class TranslateTest {
     fun requiredPairsSupportedAndSameLangBlocked() {
         val required = listOf(
             Lang.ZH to Lang.EN, Lang.EN to Lang.ZH,
-            Lang.EN to Lang.DE, Lang.DE to Lang.EN,
-            Lang.EN to Lang.JA, Lang.JA to Lang.EN,
-            Lang.EN to Lang.KO, Lang.KO to Lang.EN
+            Lang.ZH to Lang.JA, Lang.JA to Lang.ZH,
+            Lang.ZH to Lang.KO, Lang.KO to Lang.ZH
         )
         for ((s, t) in required) {
             assertTrue(TranslateLogic.supportedPair(s, t))
@@ -172,71 +160,22 @@ class TranslateTest {
     }
 
     @Test
-    fun takeSourceOrder() {
-        // 当前组字优先
-        assertEquals("你好", TranslateLogic.takeSource("你好", "选中文字"))
-        // 组字为空才取选区
-        assertEquals("选中文字", TranslateLogic.takeSource("", "选中文字"))
-        assertEquals("选中文字", TranslateLogic.takeSource(null, "选中文字"))
-        assertEquals("选中文字", TranslateLogic.takeSource("   ", "选中文字"))
-        // 都没有
-        assertEquals("", TranslateLogic.takeSource("", ""))
-        assertEquals("", TranslateLogic.takeSource(null, null))
-        assertEquals("", TranslateLogic.takeSource("", null))
-    }
-
-    @Test
-    fun planInsertWholeAndTail() {
-        // 整段消耗：剩余清空、锁定全清、隔断全清
-        val whole = TranslateLogic.planInsert(
-            "qingxie", 7, listOf("qing", "xie"), setOf(4)
-        )
-        assertEquals("", whole.remaining)
-        assertEquals(emptyList<String>(), whole.locked)
-        assertEquals(emptySet<Int>(), whole.separators)
-
-        // 消耗落在锁定边界：边界后的锁定与尾巴保留，隔断平移
-        val tail = TranslateLogic.planInsert(
-            "langtaojin", 4, listOf("lang", "tao", "jin"), setOf(4, 7)
-        )
-        assertEquals("taojin", tail.remaining)
-        assertEquals(listOf("tao", "jin"), tail.locked)
-        assertEquals(setOf(3), tail.separators)
-
-        // 消耗切进锁定音节中间：锁定整体解除，尾巴原样保留
-        val mid = TranslateLogic.planInsert(
-            "langtaojin", 2, listOf("lang", "tao"), emptySet()
-        )
-        assertEquals("ngtaojin", mid.remaining)
-        assertEquals(emptyList<String>(), mid.locked)
-
-        // 消耗计数钳制：超过组字长度按全段、负数按 0
-        assertEquals("", TranslateLogic.planInsert("nihao", 99, emptyList(), emptySet()).remaining)
-        assertEquals("nihao", TranslateLogic.planInsert("nihao", -1, emptyList(), emptySet()).remaining)
-
-        // 源文来自选区（无组字消耗）：原组字不动
-        val fromSelection = TranslateLogic.planInsert("nihao", 0, emptyList(), emptySet())
-        assertEquals("nihao", fromSelection.remaining)
-    }
-
-    @Test
     fun pinnedHeights() {
         for (scale in listOf(0.8f, 1.0f, 1.15f, 1.3f)) {
             val nine = KeyboardGeometry.nineTotalDp(scale)
-            // 无面板普通键盘（符号页开/关都不变、非手写）恒为九键总高
+            // 无面板普通键盘（符号页开/关都不变、非手写）恒为九键总高；
+            // 快捷翻译细条模式走 NONE 普通键盘同一口径，键盘区不抬高
             assertEquals(nine, KeyboardGeometry.pinnedAreaHeightDp("NONE", false, false, scale)!!, 0.001f)
             assertEquals(nine, KeyboardGeometry.pinnedAreaHeightDp("NONE", true, false, scale)!!, 0.001f)
-            // 快捷翻译面板恒为九键总高（面板任何状态都走这一口径）
-            assertEquals(nine, KeyboardGeometry.pinnedAreaHeightDp("TRANSLATE", false, false, scale)!!, 0.001f)
-            assertEquals(nine, KeyboardGeometry.translatePanelHeightDp(scale), 0.001f)
             // 符号面板恒为九键总高
             assertEquals(nine, KeyboardGeometry.pinnedAreaHeightDp("SYMBOLS", false, false, scale)!!, 0.001f)
             // 手写不锁定
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("NONE", false, true, scale))
-            // 其它面板不锁定
+            // 其它面板不锁定；旧 TRANSLATE 面板名已取消（细条不是面板），同理不锁定
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("TOOLBOX", false, false, scale))
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("LANG", false, false, scale))
             assertNull(KeyboardGeometry.pinnedAreaHeightDp("VOICE", false, false, scale))
+            assertNull(KeyboardGeometry.pinnedAreaHeightDp("TRANSLATE", false, false, scale))
         }
         // scale=1 时就是四行键高加行距：52*4 + 5*4 = 228
         assertEquals(228f, KeyboardGeometry.nineTotalDp(1.0f), 0.001f)

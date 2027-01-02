@@ -27,6 +27,7 @@ data class Settings(
     var enSpellMode: Boolean = true, // 外文键盘拼写模式：开出候选，关直接上屏
     var translateSourceLang: String = "auto", // 快捷翻译源语言：auto 或 zh/en/de/ja/ko
     var translateTargetLang: String = "", // 快捷翻译目标语言代码；空=未选过，首开按当前键盘语言给建议
+    var translatePair: String = "en", // 快捷翻译语言对（细条形态）：en/ja/ko，与中文互译
     var fuzzy: FuzzySettings = FuzzySettings(),
     var toolbarItems: List<String> = DEFAULT_TOOLBAR,
     var customBg: Int = 0, // 自定义皮肤四色（ARGB），0 = 未自定义走预设皮肤
@@ -113,6 +114,8 @@ class Store(context: Context) : PersonalAdjuster {
             ?.takeIf { it == "auto" || Lang.entries.any { l -> l.code == it } } ?: "auto"
         s.translateTargetLang = prefs.getString("tr_tgt", "")
             ?.takeIf { code -> Lang.entries.any { l -> l.code == code } } ?: ""
+        s.translatePair = prefs.getString("tr_pair", "en")
+            ?.takeIf { it == "en" || it == "ja" || it == "ko" } ?: "en"
         s.fuzzy = FuzzySettings(
             zhZ = prefs.getBoolean("fz_zhz", false),
             chC = prefs.getBoolean("fz_chc", false),
@@ -172,6 +175,7 @@ class Store(context: Context) : PersonalAdjuster {
             .putBoolean("enspell", s.enSpellMode)
             .putString("tr_src", s.translateSourceLang)
             .putString("tr_tgt", s.translateTargetLang)
+            .putString("tr_pair", s.translatePair)
             .putBoolean("fz_zhz", s.fuzzy.zhZ)
             .putBoolean("fz_chc", s.fuzzy.chC)
             .putBoolean("fz_shs", s.fuzzy.shS)

@@ -64,9 +64,18 @@ object Kana {
             if (s[i] == 'n') {
                 val next = s.getOrNull(i + 1)
                 if (next == 'n') {
-                    // nn -> ん，第三个 n 起新音节；但 nna 这类是 ん+な
+                    // 两个 n 连写有歧义：
+                    // - 第二个 n 能起 na/ni/nu/ne/no/nya… 音节时，它是下一音节的
+                    //   声母，第一个 n 单独成 ん、只前进一位
+                    //   （konnichiha -> こんにちは、henna -> へんな；
+                    //    旧规则无条件吃掉 nn 会把 ni 的声母吞掉，出来「こんいちは」）；
+                    // - 不能起音节时（词尾 kann、仅剩的 nn 等），nn 整体读作 ん。
+                    val fromSecond = s.substring(i + 1)
+                    val secondOnset = listOf(
+                        "nya", "nyu", "nyo", "na", "ni", "nu", "ne", "no"
+                    ).any { fromSecond.startsWith(it) }
                     out.append('ん')
-                    i += 2
+                    i += if (secondOnset) 1 else 2
                     continue
                 }
                 if (next != null && next !in "aiueoy") {

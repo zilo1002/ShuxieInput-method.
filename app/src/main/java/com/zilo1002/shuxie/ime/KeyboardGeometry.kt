@@ -1,5 +1,7 @@
 package com.zilo1002.shuxie.ime
 
+import com.zilo1002.shuxie.data.Lang
+
 /**
  * 键盘几何常量（纯数值，可单元测试逐项核对）。
  *
@@ -61,8 +63,8 @@ object KeyboardGeometry {
      * - NONE（无面板）：中文九键/全键、英文、德文、日文、韩文、双拼、五笔、
      *   笔画、数字页、符号页——构造上都是四行高，统一为九键总高
      *   （符号页是否打开不改变总高）；
-     * - TRANSLATE（快捷翻译面板）：恒为九键总高，面板内部滚动，加载中/成功/
-     *   失败/无文本/切换语言等任何状态都不撑高；
+     * - 快捷翻译细条模式（0.1.3.0 按视频重做）：不再是面板、恒走 NONE 普通
+     *   键盘，主键盘区即九键总高，细条只加在候选栏上方一行，不撑键盘区；
      * - SYMBOLS（符号面板）：同为九键总高（面板内网格滚动）；
      * - 其余面板（工具箱/常用语/表情/语言选择/键盘选择/语音/调节等）：null，
      *   保持各自既有高度（调节面板下方还要露真键盘预览）；
@@ -75,12 +77,81 @@ object KeyboardGeometry {
         handwriting: Boolean,
         scale: Float
     ): Float? = when {
-        panelName == "TRANSLATE" || panelName == "SYMBOLS" -> nineTotalDp(scale)
+        panelName == "SYMBOLS" -> nineTotalDp(scale)
         panelName != "NONE" -> null
         handwriting -> null
         else -> nineTotalDp(scale)
     }
 
-    /** 快捷翻译面板高度：恒等于九键总高。 */
-    fun translatePanelHeightDp(scale: Float): Float = nineTotalDp(scale)
+}
+
+/**
+ * 字母页 / 数字页 / 符号页三页切换（纯逻辑）。
+ *
+ * 历史 bug（0.1.2.9 真机反馈）：页面判断里数字页排在符号页前面，而数字页
+ * 「符」键只置 symbolsPage、不清 numericPage，于是点「符」后仍停在数字页，
+ * 符号栏永远切不过来。本版改为：符号页优先；进符号页时保留 numericPage
+ * 作为返回去向（从数字页进 → 返回回数字页，从字母页进 → 返回回字母页，
+ * 宿主数字框 numericMode 同理）；进数字页一律清掉 symbolsPage，避免残留
+ * 标志把人困在符号页。页面切换只翻标志、不碰组字，长句尾巴与锁定不受影响。
+ */
+object KbPages {
+    enum class Page { LETTERS, NUMERIC, SYMBOLS }
+
+    data class State(val numericPage: Boolean = false, val symbolsPage: Boolean = false)
+
+    /**
+     * 当前实际显示页：符号页优先于数字页（数字页「符」键能切过去的关键），
+     * 宿主强制数字框 numericMode 与手动数字页等效。
+     */
+    fun resolve(numericMode: Boolean, state: State): Page = when {
+        state.symbolsPage -> Page.SYMBOLS
+        numericMode || state.numericPage -> Page.NUMERIC
+        else -> Page.LETTERS
+    }
+
+    /** 进符号页：保留 numericPage 作为返回去向。 */
+    fun showSymbols(state: State): State = state.copy(symbolsPage = true)
+
+    /** 进数字页：清掉符号页标志（防残留困在符号页）。 */
+    fun showNumeric(state: State): State = State(numericPage = true)
+
+    /** 符号页返回：回数字页（来路为数字页/宿主数字框时由 resolve 定）或字母页。 */
+    fun backFromSymbols(state: State): State = state.copy(symbolsPage = false)
+
+    /** 数字页返回字母页：两标志全清。 */
+    fun backFromNumeric(state: State): State = State()
+
+    fun reset(): State = State()
+}
+
+/**
+ * 全键字母行定义（纯逻辑，可单元测试）——0.1.3.0 真机反馈「德文/日文全键不对」后
+ * 从服务层抽出并定死口径：
+ *
+ * - 德文：QWERTZ（z 与 y 互换位）。第一行 q w e r t z u i o p（10 键），
+ *   第二行 a s d f g h j k l（9 键，两侧各半键空白垫齐到十键宽），
+ *   第三行 y x c v b n m（7 键，两侧上档/删除各 1.5 权重垫齐）；
+ *   ä/ö/ü/ß 与 é 等变音字母走字母长按滑选（见服务层 deAccentsFor），
+ *   数字角标按第一行键位从左到右 1-0（z=6、u=7、i=8、o=9、p=0），
+ *   第三行的 y 不带数字角标（0.1.3.0 前角标把 y 误配成 6、z 反而没有 6）。
+ * - 日文：罗马字全键（与英文同行序 qwertyuiop / asdfghjkl / zxcvbnm），
+ *   罗马字进组字后转假名显示与上屏（Kana）；shift 键与英文同一套大小写
+ *   切换（罗马字大小写不影响假名结果，但档位必须能按回小写、不许卡住不动）。
+ *   第一行字母带 1-0 数字长按滑选，与英文全键骨架一致；主行/第三行不再加
+ *   英文符号角标（日文不套用）。
+ * - 英文与中文全键沿用 QWERTY 行序（本对象 else 分支与日文相同行序）。
+ *
+ * 每行键数固定 10/9/7 不变：与英文骨架、九键总高口径共用同一套行高与
+ * 权重垫齐规则（第二行半键空白、第三行 1.5 权重功能键）。
+ */
+object FullKeyboardLayout {
+
+    fun letterRows(lang: Lang): List<String> = when (lang) {
+        Lang.DE -> listOf("qwertzuiop", "asdfghjkl", "yxcvbnm")
+        else -> listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+    }
+
+    /** 第一行键串：数字角标按它从左到右对应 1..0（仅第一行字母带数字角标）。 */
+    fun topRow(lang: Lang): String = letterRows(lang)[0]
 }
