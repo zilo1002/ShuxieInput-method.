@@ -190,6 +190,15 @@ ShuxieInput-method./
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.9 的下一版是 0.1.3.0）。
 
+### [0.1.3.3] — 2027-01-02
+
+- 删底部白色 pill（真机反馈「这个下面是？删掉」）：0.1.3.2 应用底部抽屉书签外有一条白色圆角前板（板面带一道小横杠拉手），盖住六张书签的下半截；本版整条移除该前板，六张书签完整露出、短标签始终可见，选中页上浮与六页入口/跳转不变。
+- 长按清空扩围到输入框文字（真机反馈「长按清空输入框中的文字也需要清空」，口径变更：取代 0.1.3.2 的只清组字）：长按删除键先清组字，再用正规输入法接口清输入框里的选区与光标前后已上屏文字（顺序：组字 -> 选区 -> 光标前/后）；系统/编辑器对周围文本的返回有长度上限（单侧取 1024 字，取不到按实测长度删），能清到多少清多少，不假装整框无条件全清，也不绕过接口动宿主数据；宿主空返回或拒绝时只放弃这次输入框清理、键盘不崩。快捷翻译细条里宿主是译文预览不碰，只清组字与细条源文框。手写键盘长按顺序为先清笔迹、再清组字/输入框文字。短按/连按逐字退格不变，键面「长按清空」小提示保留。
+- 符号去表情（真机反馈「符号扩充不要有表情」）：按 Unicode Emoji_Presentation 属性逐字核对 0.1.3.2 新增七类（括号/箭头/装饰/星座/棋牌/天气/单位），剔除默认以 emoji 彩色画法呈现的 4 个字符（装饰的 ❤、天气的 ⚡☔⛅）与全部带 VS16 选择符的写法（新增表本就无选择符）；无笑脸/颜文字类字符；星座、棋牌、单位等文字符号类保留类目与代表字符，剔后每类仍非空。原六类（常用/中文/英文/数学/货币/特殊）本版未动——核查其无 Emoji_Presentation 字符，特殊类原有的 ♥☀ 等为文字默认呈现字符、保留原样。
+- 崩溃排查（真机反馈「键盘崩溃一次」，无截图无日志）：逐项审 0.1.3.2 新路径后加防御——气泡改到下一消息再弹后，迟到回调新增已分离视图守卫（键视图不在窗口上就不再弹气泡/滑选条），键盘隐藏/失焦时主动撤气泡；候选展开图标就地翻转失败时回落全量重建候选栏而不是冒泡崩溃；长按清空扩围的宿主接口调用逐项防空返回与异常。未定位到确定崩溃行，以上为同路径兜底，不宣称已修复，真机复测时请留意是哪个操作触发的。
+- 冻住排查（真机反馈「卡的动不了」，与崩溃分开查）：最可疑段已定位并修——九键多音节单字保底每次按键都重算全部音节的九键码、展开候选可达两千多条且展开时逐个建 View；本版音节九键码改为加载时预计算一次、展开面板改为分段渲染（首段 48 行，点「加载更多候选」往下追加，全部候选仍可达），按键帧不再全量扫描。其余路径（气泡下一消息、符号页签横滑、长按滑选）未见消息自循环或忙等，未定位到其它确定阻塞段。
+- 说明：本地测试构建，未经真机验证（底部书签外观、长按清空输入框的实际可清范围与各宿主编辑器差异、符号显示、崩溃与冻住是否复现均待真机复测）。
+
 ### [0.1.3.2] — 2027-01-02
 
 - 应用底部键位（真机反馈「应用下面的UI键位设置成这样」）：App 底部由六个文字键改为参考视频的抽屉书签——六张粉彩书签插在底部托盘里，平时只露出图标、标签被托盘前板盖住，选中页书签上浮并露出标签；六页入口与跳转不变，页面全名仍保留在键的无障碍描述里，书签上显示短标签。
@@ -199,6 +208,15 @@ ShuxieInput-method./
 - 单字候选全量审计（真机反馈「整为啥没有单独的字」「很多都是有词组没有单独的字」）：根因是多音节主路径（全键多音节、九键主路径）没有首音节单字全量保底，只有隔断/锁定/单音节路径有，分段单字只取前 8~10 名再与整句/补全一起挤 60 条上限，常用字会被截出展开候选（全量审计：427 个有单字的音节、50357 个单字，旧口径每音节只保底 10 名时至少漏 46346 字）。现全键多音节按切分首音节、九键多音节按全部前缀音节码补齐单字（词频序、去重），兜底路径同口径；点选单字只消耗对应音节码长，后面的拼音/数字尾巴原样保留。审计脚本 tools/audit_singles.py 可复现计数，SinglesExpandTest 用真实词库逐音节回归（含 zhengli/zhengshang 的「整」）。
 - 长按删除清空（真机反馈「长按删除键一键删除」）：删除键图标上方加小字「长按清空」（与空格键「长按语音」同一小字位），短按/连按退格原行为不变；长按一次清空当前组字全部（音节/锁定段/分隔/双拼原码/韩文态一并清掉），绝不删已上屏正文，无组字时只给反馈不假装清除。九键/全键系（双拼/五笔/外文全键同路径）/笔画/数字页/符号页/手写底行删除键统一带小提示与长按动作（手写键盘长按先清笔迹、无笔迹再清组字）；旧「按住连删」随之移除。
 - 说明：本地测试构建，未经真机验证（底部书签外观与六页可达性、展开手感、打字灵敏度与快速连打、新符号显示、单字在展开网格的可达与点选尾巴、长按删除清空手感均待真机复测）。
+
+### [0.1.3.3] — 2027-01-02
+
+- Removed the bottom white pill (device feedback "这个下面是？删掉"): the 0.1.3.2 drawer-bookmark bar had a white rounded front plate (with a small handle dash) covering the lower half of the six bookmarks; this release removes that plate entirely, so all six bookmarks show in full with their short labels always visible, while the selected-page raise and all six page entries/jumps are unchanged.
+- Long-press clear widened to the input field (device feedback; supersedes the composition-only clear of 0.1.3.2): long-pressing delete clears the composition first, then the selection and the already-committed text around the cursor in the host field via the regular IME APIs (order: composition -> selection -> before/after cursor). Editors cap how much surrounding text they return (1024 chars per side requested here; whatever is actually returned is deleted), so this clears as much as the host exposes rather than unconditionally emptying an arbitrary field, and it never bypasses IME APIs to touch host data; an empty return or a refusing host only abandons that host cleanup and never crashes the keyboard. In quick-translate strip mode the host holds the translation preview and is left alone — only the composition and the strip source box are cleared. On the handwriting keyboard the order is strokes first, then composition/field text. Short-tap backspace is unchanged and the "长按清空" hint stays.
+- Symbols without emoji (device feedback): the seven categories added in 0.1.3.2 were audited character by character against Unicode's Emoji_Presentation property; 4 emoji-presenting characters were removed (❤ from decorations; ⚡☔⛅ from weather), no VS16 emoji-presentation sequences exist in the new tables, and there are no smiley/kaomoji characters. Text-symbol categories (constellation, cards/chess, units, etc.) keep their entries and every new category is still non-empty after the removals. The original six categories are untouched in this release — audited to contain no Emoji_Presentation characters; text-default symbols there (e.g. ♥☀ in Special) stay as they were.
+- Crash audit (device feedback "键盘崩溃一次", no screenshot or log): the 0.1.3.2 paths were reviewed one by one and hardened — the deferred (next-message) key bubble and slide-strip callbacks now bail out when their key view is detached, the bubble is dismissed on hide/finish, the in-place expand-icon flip falls back to a full candidate-bar rebuild instead of propagating, and every host-text call in the widened long-press clear tolerates null/throwing hosts. No definite crashing line was identified, so these are same-path guards, not a claimed fix; if it recurs on device please note which action triggered it.
+- Freeze audit (device feedback "卡的动不了", investigated separately from the crash): the prime suspect was found and fixed — the 9-key multi-syllable single-character guarantee recomputed every syllable's T9 code on each keypress and the expanded panel materialised 2,000+ candidate views at once. Syllable T9 codes are now precomputed once at load, and the expanded panel renders in chunks (48 rows first, "load more" appends; every candidate stays reachable). No message self-loop or busy-wait was found in the bubble, symbol-tab or long-press slide paths.
+- Note: local test build, not yet verified on a real device (bottom-bookmark appearance, how much field text a long-press actually clears in each host editor, symbol display, and whether the crash/freeze recur all await on-device retesting).
 
 ### [0.1.3.2] — 2027-01-02
 

@@ -8,7 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 0.1.3.2 批次回归：应用底部抽屉书签、触摸响应判定、扩充符号分类。 */
+/** 0.1.3.2 批次回归：应用底部抽屉书签、触摸响应判定、扩充符号分类；0.1.3.3 删底部白色 pill 前板一并钉住。 */
 class Batch0132Test {
 
     @Test
@@ -30,13 +30,16 @@ class Batch0132Test {
 
     @Test
     fun appTabsDrawerGeometry() {
-        val trayTop = AppTabs.trayTopDp()
-        // 未选中：图标底边在前板顶之上可见，标签顶边已在前板之后（被盖住）
-        assertTrue(AppTabs.iconBottomDp(false) <= trayTop)
-        assertTrue(AppTabs.labelTopDp(false) >= trayTop)
-        // 选中：整张标签上浮到前板顶之上完整可见
-        assertTrue(AppTabs.labelBottomDp(true) <= trayTop)
-        assertTrue(AppTabs.iconBottomDp(true) <= trayTop)
+        // 无托盘前板（真机反馈底部白色 pill 盖住书签下半截「删掉」，
+        // 0.1.3.3 整条移除）：AppTabs 不应再有任何 TRAY 几何常量/函数，
+        // 六张书签的图标与标签在两种状态下都完整落在容器内可见。
+        assertTrue(
+            AppTabs::class.java.declaredFields.none { it.name.contains("TRAY") }
+        )
+        assertTrue(AppTabs.iconBottomDp(false) <= AppTabs.CONTAINER_HEIGHT_DP)
+        assertTrue(AppTabs.iconBottomDp(true) <= AppTabs.CONTAINER_HEIGHT_DP)
+        assertTrue(AppTabs.labelBottomDp(false) <= AppTabs.CONTAINER_HEIGHT_DP)
+        assertTrue(AppTabs.labelBottomDp(true) <= AppTabs.CONTAINER_HEIGHT_DP)
         assertTrue(AppTabs.raiseDp(true) > AppTabs.raiseDp(false))
         assertTrue(AppTabs.labelTopDp(true) < AppTabs.labelTopDp(false))
     }
@@ -80,12 +83,47 @@ class Batch0132Test {
             assertTrue("$name 不应含代理项字符", syms.none { c -> c.isSurrogate() })
         }
         val panel = Symbols.PANEL_ALL.toSet()
-        for (ch in listOf('「', '」', '←', '→', '↑', '↓', '★', '♥', '♈', '鼠', '♠', '⚀', '♔', '☀', '☁', '⚡', '℃')) {
+        for (ch in listOf('「', '」', '←', '→', '↑', '↓', '★', '♥', '♈', '鼠', '♠', '⚀', '♔', '☀', '☁', '☄', '℃')) {
             assertTrue("面板缺符号 $ch", ch in panel)
         }
         // 原有符号不丢
         for (ch in listOf('，', '。', '¥', '€', '（', '）', '《', '》')) {
             assertTrue("面板丢失原有符号 $ch", ch in panel)
         }
+    }
+
+    @Test
+    fun symbolsNoEmojiPresentation() {
+        // 0.1.3.3（真机反馈「符号扩充不要有表情」）：新增七类逐字核对——
+        // 无笑脸/颜文字、无带 U+FE0F 选择符的 emoji 呈现写法、无默认以
+        // emoji 彩色画法呈现的字符（❤/⚡/☔/⛅ 四个已剔）；星座/棋牌/单位
+        // 等文字符号类本身保留。原六类本版未动（数量与代表字符钉住）。
+        val newNames = listOf("括号", "箭头", "装饰", "星座", "棋牌", "天气", "单位")
+        val byName = Symbols.CATEGORIES.associateBy { it.name }
+        assertTrue(
+            "任何分类都不应带 VS16 选择符",
+            Symbols.CATEGORIES.all { cat -> '\uFE0F' !in cat.symbols }
+        )
+        for (ch in listOf('❤', '⚡', '☔', '⛅')) {
+            for (n in newNames) {
+                assertTrue("$n 不应含 emoji 呈现字符 $ch", ch !in byName.getValue(n).symbols)
+            }
+        }
+        // 移除后各新增分类仍非空，代表性文字符号仍在
+        for (n in newNames) {
+            assertTrue("$n 不应被清空", byName.getValue(n).symbols.isNotEmpty())
+        }
+        assertTrue('♈' in byName.getValue("星座").symbols)
+        assertTrue('♠' in byName.getValue("棋牌").symbols)
+        assertTrue('℃' in byName.getValue("单位").symbols)
+        assertTrue('★' in byName.getValue("装饰").symbols)
+        assertTrue('☀' in byName.getValue("天气").symbols)
+        // 原六类未动：每类字数不变、原表代表字符仍在
+        assertEquals(
+            listOf(40, 40, 40, 40, 40, 40),
+            Symbols.CATEGORIES.take(6).map { it.symbols.length }
+        )
+        assertTrue('♥' in byName.getValue("特殊").symbols)
+        assertTrue('☀' in byName.getValue("特殊").symbols)
     }
 }

@@ -1215,8 +1215,8 @@ class MainActivity : Activity() {
         ))
         outer.addView(View(this).apply { setBackgroundColor(hairline) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)))
-        // 底部抽屉书签键位（按参考视频）：六张彩色书签插进托盘，
-        // 平时只露出图标段、标签被托盘前板盖住，选中页上浮露出标签。
+        // 底部抽屉书签键位（按参考视频）：六张彩色书签并排，选中页上浮。
+        // 无托盘前板：真机反馈底部白色 pill 盖住书签下半截，要求删掉，整条前板已移除。
         // 六页入口与跳转不变（全名在 contentDescription 里），短标签只为并排不挤断。
         val tabContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1289,26 +1289,6 @@ class MainActivity : Activity() {
         }
         tabButtons = tabLabelViews
         tabContainers = tabViews
-        // 托盘前板盖住书签下半段（未选中标签藏在板后），板面小横杠是拉手
-        val tray = FrameLayout(this).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12f).toFloat()
-                setColor(card)
-                setStroke(dp(1f), hairline)
-            }
-        }
-        tray.addView(View(this).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = dp(2f).toFloat()
-                setColor(muted)
-            }
-        }, FrameLayout.LayoutParams(dp(28f), dp(3f), android.view.Gravity.CENTER))
-        tabContainer.addView(tray, FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(AppTabs.TRAY_HEIGHT_DP),
-            android.view.Gravity.BOTTOM
-        ).apply {
-            leftMargin = dp(6f); rightMargin = dp(6f); bottomMargin = dp(AppTabs.TRAY_BOTTOM_MARGIN_DP)
-        })
         outer.addView(tabContainer)
         showTab()
         setContentView(outer)

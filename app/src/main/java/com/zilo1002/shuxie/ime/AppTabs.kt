@@ -1,11 +1,11 @@
 package com.zilo1002.shuxie.ime
 
 /**
- * 应用底部「抽屉书签」键位（真机需求，按参考视频形态）：六页是插进
- * 底部托盘的彩色书签——平时只从托盘前板上露出图标段，标签藏在板后；
- * 选中页书签上浮露出图标与标签。纯逻辑（几何常量与文案表）与渲染
- * 分开，回归测试钉住：六页不丢、未选中时标签在前板之后、选中时标签
- * 在前板之上、图标在两种状态下都在前板之上可见。
+ * 应用底部「抽屉书签」键位（真机需求，按参考视频形态）：六页是彩色
+ * 书签并排在底部，选中页上浮。底部不设托盘前板（真机反馈白 pill
+ * 盖住书签下半截「删掉」后移除），标签两种状态都完整可见。
+ * 纯逻辑（几何常量与文案表）与渲染分开，回归测试钉住：六页不丢、
+ * 无托盘几何、选中上浮量更大、两种状态标签都在容器内可见。
  */
 object AppTabs {
     /** 页面全名（与六页入口一一对应，顺序即底部键位顺序）。 */
@@ -25,8 +25,6 @@ object AppTabs {
 
     const val CONTAINER_HEIGHT_DP = 88f
     const val TAB_HEIGHT_DP = 70f
-    const val TRAY_HEIGHT_DP = 32f
-    const val TRAY_BOTTOM_MARGIN_DP = 5f
     const val RAISE_DP = 18f
 
     /** 书签内图标底边距书签顶的距离（上边距 5 + 小横线 2.5 + 间距 3 + 图标高约 22）。 */
@@ -39,9 +37,6 @@ object AppTabs {
     fun isSelected(index: Int, current: Int): Boolean = index == current
 
     fun raiseDp(selected: Boolean): Float = if (selected) RAISE_DP else 0f
-
-    /** 托盘前板顶边距容器顶的距离。 */
-    fun trayTopDp(): Float = CONTAINER_HEIGHT_DP - TRAY_BOTTOM_MARGIN_DP - TRAY_HEIGHT_DP
 
     /** 某签在给定选中态下，图标底边的容器坐标（自容器顶向下）。 */
     fun iconBottomDp(selected: Boolean): Float =

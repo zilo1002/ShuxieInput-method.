@@ -60,6 +60,7 @@ import com.zilo1002.shuxie.data.LangSwitch
 import com.zilo1002.shuxie.data.Settings
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Candidate
+import com.zilo1002.shuxie.engine.CandidatePaging
 import com.zilo1002.shuxie.engine.ComposingEdit
 import com.zilo1002.shuxie.engine.ForeignSpell
 import com.zilo1002.shuxie.engine.FullSlideOptions
@@ -311,6 +312,7 @@ class ShuxieImeService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        dismissKeyBubble()
         if (voiceListening || panel == Panel.VOICE) invalidateVoice()
         teardownTranslateSession(finishPreview = true)
         cancelSlideOptions()
@@ -321,6 +323,7 @@ class ShuxieImeService : InputMethodService() {
     }
 
     override fun onWindowHidden() {
+        dismissKeyBubble()
         teardownTranslateSession(finishPreview = true)
         cancelSlideOptions()
         bgVideoView?.pause()
@@ -907,10 +910,14 @@ class ShuxieImeService : InputMethodService() {
     private fun refreshExpandIconOnly(): Boolean {
         val iv = expandIconView ?: return false
         if (iv.parent == null) return false
-        val expandedNow = panel == Panel.CANDIDATES
-        iv.setImageResource(if (expandedNow) R.drawable.ic_collapse else R.drawable.ic_expand)
-        iv.contentDescription = if (expandedNow) "收起候选" else "展开全部候选"
-        return true
+        return try {
+            val expandedNow = panel == Panel.CANDIDATES
+            iv.setImageResource(if (expandedNow) R.drawable.ic_collapse else R.drawable.ic_expand)
+            iv.contentDescription = if (expandedNow) "收起候选" else "展开全部候选"
+            true
+        } catch (_: Exception) {
+            false // 图标已失效：调用方回落全量重建候选栏，不崩
+        }
     }
 
     /** 右上角关闭/收起键盘（正常输入法惯例位置），小图标不占候选空间。 */
@@ -1774,25 +1781,80 @@ class ShuxieImeService : InputMethodService() {
     }
 
     /**
-     * 长按删除键：一次清空当前组字（全部音节/锁定段/分隔/双拼原码/韩文状态），
-     * 回到无组字状态；只清组字，绝不删已上屏的宿主正文。无组字时只给反馈，
-     * 不假装清除、也不动正文。短按/连按退格仍走 onDelete 原行为。
+     * 长按删除键（0.1.3.3 扩围）：一次清空当前组字，并用正规输入法接口
+     * 清掉输入框里光标周围已上屏的文字。顺序：组字 -> 选区 -> 光标前/后
+     * 宿主文字；系统/编辑器对周围文本的返回长度有限制（[DeleteLogic.HOST_FETCH_CHARS]，
+     * 取不到按 0），能清到多少清多少，不假装整框无条件全清，也绝不绕过
+     * 接口动宿主数据。快捷翻译细条例外：宿主里是译文预览不碰，只清组字
+     * 与细条源文框。宿主空返回/拒绝（返回 null 或抛异常）只放弃这次宿主
+     * 清理，组字已清完，键盘不崩。短按/连按退格仍走 onDelete 原行为；
+     * 手写键盘长按在本函数之前先清笔迹（见手写底行删除键）。
      */
     private fun onDeleteLongPressClear() {
         feedback()
-        if (!DeleteLogic.hasComposing(
-                composing.length, shuangpinRaw.length,
-                lockedSyllables.size, nineSeparators.size, hangulState.isEmpty
-            )) return
-        composing = ""
-        shuangpinRaw = ""
-        lockedSyllables = emptyList()
-        nineSeparators = emptySet()
-        editSegment = null
-        editFresh = false
-        hangulState = Hangul.State()
-        candidates = emptyList()
-        updateComposing()
+        val hasComp = DeleteLogic.hasComposing(
+            composing.length, shuangpinRaw.length,
+            lockedSyllables.size, nineSeparators.size, hangulState.isEmpty
+        )
+        fun clearComposingState() {
+            composing = ""
+            shuangpinRaw = ""
+            lockedSyllables = emptyList()
+            nineSeparators = emptySet()
+            editSegment = null
+            editFresh = false
+            hangulState = Hangul.State()
+            candidates = emptyList()
+        }
+        if (translateMode) {
+            val plan = DeleteLogic.longPressPlan(
+                hasComp, 0, 0, 0,
+                translateMode = true,
+                translateSourceNonEmpty = translateSourceText.isNotEmpty()
+            )
+            if (plan.clearComposing) {
+                clearComposingState()
+                updateComposing()
+            }
+            if (plan.clearTranslateSource) clearTranslateSource()
+            return
+        }
+        if (hasComp) {
+            clearComposingState()
+            updateComposing()
+        }
+        val conn = ic() ?: return
+        try {
+            val selectedLen = try {
+                conn.getSelectedText(0)?.length ?: 0
+            } catch (_: Exception) {
+                0
+            }
+            if (selectedLen > 0) conn.commitText("", 1)
+            val beforeLen = try {
+                conn.getTextBeforeCursor(DeleteLogic.HOST_FETCH_CHARS, 0)?.length ?: 0
+            } catch (_: Exception) {
+                0
+            }
+            val afterLen = try {
+                conn.getTextAfterCursor(DeleteLogic.HOST_FETCH_CHARS, 0)?.length ?: 0
+            } catch (_: Exception) {
+                0
+            }
+            val plan = DeleteLogic.longPressPlan(
+                hasComposing = false,
+                beforeChars = beforeLen,
+                afterChars = afterLen,
+                selectedChars = selectedLen,
+                translateMode = false,
+                translateSourceNonEmpty = false
+            )
+            if (plan.hostBefore > 0 || plan.hostAfter > 0) {
+                conn.deleteSurroundingText(plan.hostBefore, plan.hostAfter)
+            }
+        } catch (_: Exception) {
+            // 宿主拒绝/无响应：只放弃这次输入框清理（组字已清完），不崩键盘
+        }
     }
 
     private fun onShuangpinChar(ch: Char) {
@@ -2149,8 +2211,8 @@ class ShuxieImeService : InputMethodService() {
                 }
             }
             if (key.label == "⌫") {
-                // 长按删除键一次清空当前组字（各布局删除键的 longAction 口径一致；
-                // 手写键盘长按先清笔迹），不再走逐字退格的重复删除。
+                // 长按删除键一次清空组字与输入框文字（各布局删除键的 longAction
+                // 口径一致；手写键盘长按先清笔迹、再清组字/输入框），不再逐字退格。
                 setOnLongClickListener {
                     (key.longAction ?: { onDeleteLongPressClear() })()
                     true
@@ -2183,7 +2245,7 @@ class ShuxieImeService : InputMethodService() {
                         // 气泡下一消息再弹（token 守卫防抬手后迟到），不等在按下当帧
                         val tok = ++bubbleToken
                         if (key.bubble.isNotEmpty()) {
-                            handler.post { if (bubbleToken == tok) showKeyBubble(view, key.bubble) }
+                            handler.post { if (bubbleToken == tok && view.isAttachedToWindow) showKeyBubble(view, key.bubble) }
                         }
                         if (fireDownNow) {
                             firedDown = true
@@ -2195,6 +2257,8 @@ class ShuxieImeService : InputMethodService() {
                             if (key.slideOptions.isNotEmpty() && pick != null) {
                                 slideDownX = event.x; slideDownY = event.y; slideActive = false
                                 val r = Runnable {
+                                    // 迟到回调防崩：键盘已隐藏/重建（键已分离）就不再弹滑选条
+                                    if (!view.isAttachedToWindow) return@Runnable
                                     slideActive = true
                                     dismissKeyBubble()
                                     showSlideOptions(key.slideOptions, pick)
@@ -2284,6 +2348,8 @@ class ShuxieImeService : InputMethodService() {
      * ——打字时每键一次窗口操作，是按下反馈卡顿的来源。
      */
     private fun showKeyBubble(anchor: View, text: String) {
+        // 锚点已分离（键盘隐藏/整盘重建后）直接放弃本次气泡，不碰 PopupWindow
+        if (!anchor.isAttachedToWindow) return
         val s = skin()
         val content = bubbleContent
             ?: TextView(this).apply { bubbleContent = this }
@@ -2531,7 +2597,7 @@ class ShuxieImeService : InputMethodService() {
             if (rowIndex == 2) {
                 keys += Key("⌫", weight = 1.5f, func = true,
                     sub = DeleteLogic.LONG_PRESS_HINT,
-                    desc = "删除，长按清空当前组字",
+                    desc = "删除，长按清空组字和输入框文字",
                     longAction = { onDeleteLongPressClear() }) { onDelete()}
             }
             if (rowIndex == 1) keys += Key("", weight = 0.5f, func = true) {}
@@ -2688,7 +2754,7 @@ class ShuxieImeService : InputMethodService() {
         val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
         columnKey(col4, Key("⌫", func = true,
                 sub = DeleteLogic.LONG_PRESS_HINT,
-                desc = "删除，长按清空当前组字",
+                desc = "删除，长按清空组字和输入框文字",
                 longAction = { onDeleteLongPressClear() }) { onDelete() })
         columnKey(col4, Key("重输", func = true, desc = "重输，清空当前笔画") {
             feedback()
@@ -2791,12 +2857,11 @@ class ShuxieImeService : InputMethodService() {
             // 有没选的笔迹时 ⌫ 先清笔迹（不误删宿主文字）；清完再退格走宿主删除
             Key("⌫", weight = 2f, func = true,
                 sub = DeleteLogic.LONG_PRESS_HINT,
-                desc = "删除，长按清空",
+                desc = "删除，长按清空组字和输入框文字",
                 longAction = {
-                    if (handwritingHasStrokes()) {
-                        feedback()
-                        clearHandwritingPad()
-                    } else onDeleteLongPressClear()
+                    // 顺序：先清笔迹，再清组字与输入框文字（见 onDeleteLongPressClear）
+                    if (handwritingHasStrokes()) clearHandwritingPad()
+                    onDeleteLongPressClear()
                 }) {
                 if (handwritingHasStrokes()) {
                     feedback()
@@ -2901,7 +2966,7 @@ class ShuxieImeService : InputMethodService() {
         val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
         columnKey(col4, Key("⌫", func = true,
                 sub = DeleteLogic.LONG_PRESS_HINT,
-                desc = "删除，长按清空当前组字",
+                desc = "删除，长按清空组字和输入框文字",
                 longAction = { onDeleteLongPressClear() }) { onDelete() })
         columnKey(col4, Key("重输", func = true, desc = "重输，清空当前拼音") {
                 feedback()
@@ -3168,7 +3233,7 @@ class ShuxieImeService : InputMethodService() {
         val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
         columnKey(col4, Key("⌫", func = true,
                 sub = DeleteLogic.LONG_PRESS_HINT,
-                desc = "删除，长按清空当前组字",
+                desc = "删除，长按清空组字和输入框文字",
                 longAction = { onDeleteLongPressClear() }) { onDelete() })
         columnKey(col4, Key(".", func = true, desc = "小数点") {
                 feedback(); commitText(".")
@@ -3248,7 +3313,7 @@ class ShuxieImeService : InputMethodService() {
         longAction = { startVoice() }) { onSpace() },
         Key("⌫", weight = Symbols.BOTTOM_WEIGHTS[2], func = true,
             sub = DeleteLogic.LONG_PRESS_HINT,
-            desc = "删除，长按清空当前组字",
+            desc = "删除，长按清空组字和输入框文字",
             longAction = { onDeleteLongPressClear() }) { onDelete() },
         Key("↵", weight = Symbols.BOTTOM_WEIGHTS[3], func = true, desc = "回车") { onEnter() }
         ))
@@ -5126,50 +5191,79 @@ class ShuxieImeService : InputMethodService() {
         }
         if (currentRow.isNotEmpty()) rows += currentSingle to currentRow
         var headerShown = -1
-        for ((rowSingle, rowItems) in rows) {
-            val section = if (rowSingle) 1 else 0
-            if (section != headerShown) {
-                sectionHeader(if (rowSingle) "单字" else "词组")
-                headerShown = section
+        var renderedRows = 0
+        var moreView: View? = null
+        // 分段渲染（0.1.3.3 防冻）：单字保底后候选可达两千多条，展开时
+        // 一次性逐个建 View 会冻住键盘；首段只渲 CandidatePaging 一段行，
+        // 点「加载更多候选」当场往下追加，全部候选仍可达、单字不截断。
+        fun renderRowsChunk() {
+            moreView?.let { container.removeView(it) }
+            moreView = null
+            val target = CandidatePaging.nextRenderedRows(renderedRows, rows.size)
+            while (renderedRows < target) {
+                val (rowSingle, rowItems) = rows[renderedRows]
+                renderedRows++
+                val section = if (rowSingle) 1 else 0
+                if (section != headerShown) {
+                    sectionHeader(if (rowSingle) "单字" else "词组")
+                    headerShown = section
+                }
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for ((index, cand) in rowItems) {
+                    val isFirst = index == 0
+                    val units = maxOf(2, cand.word.length + 1).coerceAtMost(10)
+                    row.addView(TextView(this).apply {
+                            text = cand.word
+                            textSize = fitTextSp(Design.TEXT_CANDIDATE * settings.fontScale, 52f)
+                            applyFont(medium = isFirst)
+                            setTextColor(if (isFirst) skin().accent else skin().candidateText)
+                            gravity = Gravity.CENTER
+                            maxLines = 1
+                            setSingleLine(true)
+                            ellipsize = android.text.TextUtils.TruncateAt.END
+                            includeFontPadding = false
+                            setPadding(dp(4f), 0, dp(4f), 0)
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(Design.RADIUS_CARD).toFloat()
+                                setColor(if (isFirst) Design.accentSoft(skin()) else skin().keyBg)
+                                setStroke(dp(1f), Design.hairline(skin()))
+                            }
+                            isClickable = true
+                            contentDescription = "候选 ${cand.word}"
+                            setOnClickListener { pickCandidate(cand) }
+                            setOnLongClickListener { candidateMenu(cand); true }
+                        }, LinearLayout.LayoutParams(0, dp(52f), units.toFloat()).apply {
+                            setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
+                        })
+                }
+                val rowUsed = rowItems.sumOf {
+                    maxOf(2, it.second.word.length + 1).coerceAtMost(10)
+                }
+                if (rowUsed < 10) {
+                    row.addView(View(this), LinearLayout.LayoutParams(
+                        0, dp(52f), (10 - rowUsed).toFloat()
+                    ))
+                }
+                container.addView(row, matchWrap())
             }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for ((index, cand) in rowItems) {
-                val isFirst = index == 0
-                val units = maxOf(2, cand.word.length + 1).coerceAtMost(10)
-                row.addView(TextView(this).apply {
-                        text = cand.word
-                        textSize = fitTextSp(Design.TEXT_CANDIDATE * settings.fontScale, 52f)
-                        applyFont(medium = isFirst)
-                        setTextColor(if (isFirst) skin().accent else skin().candidateText)
-                        gravity = Gravity.CENTER
-                        maxLines = 1
-                        setSingleLine(true)
-                        ellipsize = android.text.TextUtils.TruncateAt.END
-                        includeFontPadding = false
-                        setPadding(dp(4f), 0, dp(4f), 0)
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(Design.RADIUS_CARD).toFloat()
-                            setColor(if (isFirst) Design.accentSoft(skin()) else skin().keyBg)
-                            setStroke(dp(1f), Design.hairline(skin()))
-                        }
-                        isClickable = true
-                        contentDescription = "候选 ${cand.word}"
-                        setOnClickListener { pickCandidate(cand) }
-                        setOnLongClickListener { candidateMenu(cand); true }
-                    }, LinearLayout.LayoutParams(0, dp(52f), units.toFloat()).apply {
-                        setMargins(dp(3f), dp(3f), dp(3f), dp(3f))
-                    })
+            if (renderedRows < rows.size) {
+                val more = TextView(this).apply {
+                    text = "加载更多候选（还有 ${rows.size - renderedRows} 行）"
+                    textSize = Design.TEXT_PANEL_ITEM * settings.fontScale
+                    applyFont(medium = true)
+                    setTextColor(skin().accent)
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+                    isClickable = true
+                    contentDescription = "加载更多候选"
+                    setOnClickListener { feedback(); renderRowsChunk() }
+                }
+                moreView = more
+                container.addView(more, matchWrap())
             }
-            val rowUsed = rowItems.sumOf {
-                maxOf(2, it.second.word.length + 1).coerceAtMost(10)
-            }
-            if (rowUsed < 10) {
-                row.addView(View(this), LinearLayout.LayoutParams(
-                    0, dp(52f), (10 - rowUsed).toFloat()
-                ))
-            }
-            container.addView(row, matchWrap())
         }
+        renderRowsChunk()
         scroll.addView(container, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))

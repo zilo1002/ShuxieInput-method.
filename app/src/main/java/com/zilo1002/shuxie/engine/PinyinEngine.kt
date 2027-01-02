@@ -10,6 +10,19 @@ data class Candidate(
     val pinyin: String = ""
 )
 
+/** 展开候选面板的分段渲染口径（纯逻辑）：九键多音节单字保底后候选
+ * 可达两千多条（数字串前缀码命中多个音节、每个音节单字数百），展开时
+ * 一次性逐个建 View 会冻住键盘；面板首段只渲一段行数，点「加载更多」
+ * 再往下追加——全部候选仍可达、单字不截断，只把建 View 的量摊开。 */
+object CandidatePaging {
+    const val ROWS_PER_CHUNK = 48
+
+    fun nextRenderedRows(current: Int, totalRows: Int): Int {
+        val start = current.coerceIn(0, totalRows.coerceAtLeast(0))
+        return minOf(totalRows.coerceAtLeast(0), start + ROWS_PER_CHUNK)
+    }
+}
+
 /** 模糊音开关。 */
 data class FuzzySettings(
     val zhZ: Boolean = false,
@@ -810,11 +823,8 @@ class PinyinEngine(
         // 靠后的常用字（如 zheng 的「整」）进不了展开候选；九键首音节
         // 显示切分有歧义，前缀码全补齐后无论显示按哪个音节切，选中单字
         // 只消耗它对应码长，后面的数字尾巴原样保留。
-        val prefixCodes = lexicon.syllables
-            .map { Lexicon.t9Code(it) }
-            .filter { it.length in 1..digits.length && digits.startsWith(it) }
-            .distinct()
-            .sortedByDescending { it.length }
+        // 前缀音节码走加载时预计算表（逐键不再重算全部音节的九键码）
+        val prefixCodes = lexicon.t9PrefixCodes(digits)
         if (prefixCodes.isNotEmpty()) {
             val seen = ranked.map { it.word }.toMutableSet()
             val rest = ArrayList<Candidate>()
