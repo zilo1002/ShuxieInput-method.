@@ -1206,6 +1206,89 @@ object T9Input {
 }
 
 /**
+ * 九键长按单键候选（纯逻辑，可单元测试）：长按某个数字键只弹出这一键
+ * 自己的大写字母、数字、小写字母（2=ABC -> A B C 2 a b c），手指滑到
+ * 哪一项松手就选哪一项。选字母进入当前正在组的那段拼音：九键组字存
+ * 的是数字码，字母按它在电话键上的数字追加进该段（点段编辑状态下
+ * 只改该段，前后段与隔断原样保留）；选数字则直接上屏那个数字，
+ * 不进数字串重新组字。
+ */
+object T9LongPress {
+    fun options(digit: Char, letters: String): List<String> =
+        letters.map { it.uppercaseChar().toString() } + digit.toString() +
+            letters.map { it.lowercaseChar().toString() }
+
+    fun digitForLetter(letter: Char): Char? = when (letter.lowercaseChar()) {
+        in 'a'..'c' -> '2'
+        in 'd'..'f' -> '3'
+        in 'g'..'i' -> '4'
+        in 'j'..'l' -> '5'
+        in 'm'..'o' -> '6'
+        in 'p'..'s' -> '7'
+        in 't'..'v' -> '8'
+        in 'w'..'z' -> '9'
+        else -> null
+    }
+
+    /** 选项是不是这一键自己的数字（选中它直接上屏数字）。 */
+    fun isDigitPick(option: String, digit: Char): Boolean =
+        option.length == 1 && option[0] == digit
+
+    /** 选项是字母时它对应的电话键数字；数字/符号选项返回 null。 */
+    fun letterDigit(option: String): Char? =
+        if (option.length == 1) digitForLetter(option[0]) else null
+
+    /**
+     * 把字母对应的数字追加进选中的段：非首次替换时在该段现有数字后追加一字，
+     * 首次替换（点选即换段）时整段换成这一字；段外数字不动。
+     */
+    fun applyLetterDigit(
+        composing: String,
+        segment: ComposingEdit.Segment,
+        fresh: Boolean,
+        digit: Char
+    ): Pair<String, ComposingEdit.Segment> {
+        val replacement = if (fresh) {
+            digit.toString()
+        } else {
+            composing.substring(segment.start.coerceIn(0, composing.length),
+                segment.end.coerceIn(segment.start, composing.length)) + digit
+        }
+        return ComposingEdit.replace(composing, segment, replacement)
+    }
+}
+
+/**
+ * 全键长按单键候选（纯逻辑，可单元测试）：大写字母、键上角标（数字/符号）、
+ * 小写字母。英文键按参考视频里的角标给（顶行 1-0、主行 @#$%'*& 与左括号），
+ * 中文全拼只给顶行数字（其余长按不打断拼音组字）。
+ */
+object FullSlideOptions {
+    private val TOP_DIGITS = "1234567890"
+
+    fun secondary(ch: Char, english: Boolean): String? {
+        val c = ch.lowercaseChar()
+        val top = "qwertyuiop".indexOf(c)
+        if (top >= 0) return TOP_DIGITS[top].toString()
+        if (!english) return null
+        return when (c) {
+            's' -> "@"; 'd' -> "#"; 'f' -> "$"; 'g' -> "%"
+            'h' -> "'"; 'j' -> "*"; 'k' -> "&"; 'l' -> "("
+            else -> null
+        }
+    }
+
+    fun options(ch: Char, english: Boolean, accents: List<String> = emptyList()): List<String> {
+        val out = ArrayList<String>()
+        out += ch.uppercaseChar().toString()
+        out += accents
+        secondary(ch, english)?.let { out += it }
+        out += ch.lowercaseChar().toString()
+        return out.distinct()
+    }
+}
+
+/**
  * 组合态中切换语言/键盘时，中文组字怎么上屏（纯逻辑，可单元测试）：
  * 有消耗全部输入的候选就上屏首选汉字（不丢字、不用拼音/数字凑数）；
  * 全键无候选时原样上屏拼音；九键无候选时不上屏数字串。

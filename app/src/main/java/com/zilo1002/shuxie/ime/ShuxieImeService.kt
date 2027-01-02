@@ -25,6 +25,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Choreographer
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -55,6 +56,7 @@ import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Candidate
 import com.zilo1002.shuxie.engine.ComposingEdit
 import com.zilo1002.shuxie.engine.ForeignSpell
+import com.zilo1002.shuxie.engine.FullSlideOptions
 import com.zilo1002.shuxie.engine.ComposingCommit
 import com.zilo1002.shuxie.engine.Hangul
 import com.zilo1002.shuxie.engine.Kana
@@ -68,6 +70,7 @@ import com.zilo1002.shuxie.engine.S2T
 import com.zilo1002.shuxie.engine.SeparatorInput
 import com.zilo1002.shuxie.engine.T9Filter
 import com.zilo1002.shuxie.engine.T9Input
+import com.zilo1002.shuxie.engine.T9LongPress
 import com.zilo1002.shuxie.engine.WordSuggester
 import kotlin.concurrent.thread
 import kotlin.math.abs
@@ -94,6 +97,20 @@ class ShuxieImeService : InputMethodService() {
     private var candidateRow: LinearLayout? = null
     private var composingLabel: TextView? = null
     private var keyboardArea: LinearLayout? = null
+
+    // 皮肤背景媒体层（图片/视频），挂在根布局最下层；mediaBgActive 时键盘区底色放透明透出背景
+    private var bgFrame: FrameLayout? = null
+    private var bgImageView: ImageView? = null
+    private var bgVideoView: LoopSegmentView? = null
+    private var appliedBgKey: String = ""
+    private var bgFallbackNotified: Boolean = false
+    private var mediaBgActive: Boolean = false
+
+    // 长按滑动选单键候选条的状态（显示在候选栏位置，手指滑到哪项松手选哪项）
+    private var slideOptions: List<String> = emptyList()
+    private var slideHighlight: Int = -1
+    private var slidePick: ((String) -> Unit)? = null
+    private val slideOptionViews = mutableListOf<TextView>()
 
     // 组字状态
     private var composing = ""            // 拼音/罗马字/英文词/九键数字（双拼存解码后全拼，五笔/笔画存码）
@@ -216,7 +233,14 @@ class ShuxieImeService : InputMethodService() {
         speechRecognizer?.destroy()
         speechRecognizer = null
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        bgVideoView?.release()
         super.onDestroy()
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        // 视频背景：键盘重新显示时从暂停处续播（静音循环区间）
+        if (mediaBgActive) bgVideoView?.play()
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
@@ -251,6 +275,8 @@ class ShuxieImeService : InputMethodService() {
             }
         }
         clearComposing(commit = false)
+        cancelSlideOptions()
+        applySkinBackground()
         // 手写板视图在会话间复用：上次没写完/没选的笔迹回来先清掉
         clearHandwritingPad()
         panel = Panel.NONE
@@ -260,12 +286,16 @@ class ShuxieImeService : InputMethodService() {
 
     override fun onFinishInput() {
         if (voiceListening || panel == Panel.VOICE) invalidateVoice()
+        cancelSlideOptions()
+        bgVideoView?.pause()
         // 失焦：未上屏草稿提交，避免丢字
         commitComposingRaw()
         super.onFinishInput()
     }
 
     override fun onWindowHidden() {
+        cancelSlideOptions()
+        bgVideoView?.pause()
         commitComposingRaw()
         super.onWindowHidden()
     }
@@ -285,6 +315,91 @@ class ShuxieImeService : InputMethodService() {
         }
     }
     private fun dp(v: Float): Int = (v * resources.displayMetrics.density).roundToInt()
+
+    /** 候选栏/工具栏/键盘区底色：有图片视频背景时放透明透出背景，否则纯色皮肤底。 */
+    private fun barBgColor(): Int =
+        if (mediaBgActive) Color.TRANSPARENT else skin().bg
+
+    /**
+     * 应用皮肤背景媒体（图片/视频二选一，夜间不显示媒体走纯色夜间底）。
+     * 用设置名+区间+夜间模式拼键做防重入：键盘调节/重建不重复解码或重启播放器；
+     * 图片后台采样解码；视频走硬件表面循环区间（见 LoopSegmentView）；
+     * 文件不在/解码失败回退纯色并明确提示一次，不静默假装生效。
+     */
+    private fun applySkinBackground() {
+        val frame = bgFrame ?: return
+        val imgView = bgImageView ?: return
+        val vidView = bgVideoView ?: return
+        val useMedia = !settings.nightMode && settings.hasSkinBackground
+        val imageName = if (useMedia) settings.skinBgImage else ""
+        val videoName = if (useMedia) settings.skinBgVideo else ""
+        val key = listOf(
+            imageName, videoName,
+            settings.skinBgVideoStartSec, settings.skinBgVideoEndSec,
+            settings.nightMode
+        ).joinToString("|")
+        if (key == appliedBgKey) return
+        appliedBgKey = key
+        bgFallbackNotified = false
+        mediaBgActive = false
+        imgView.visibility = View.GONE
+        vidView.visibility = View.GONE
+        vidView.pause()
+        frame.setBackgroundColor(skin().bg)
+        if (!useMedia) return
+        if (imageName.isNotEmpty()) {
+            val file = SkinBgStore.imageFile(this, imageName)
+                ?: SkinBgStore.existingImage(this)
+            if (file == null) {
+                notifyBgFallback("背景图片文件不在，已回退纯色皮肤")
+                return
+            }
+            val capturedKey = key
+            thread(name = "shuxie-bg") {
+                val bmp = SkinBgStore.decodeSampled(file)
+                handler.post {
+                    if (appliedBgKey != capturedKey) return@post
+                    if (bmp != null) {
+                        imgView.setImageBitmap(bmp)
+                        imgView.visibility = View.VISIBLE
+                        mediaBgActive = true
+                        frame.setBackgroundColor(Color.TRANSPARENT)
+                    } else {
+                        notifyBgFallback("背景图片无法读取，已回退纯色皮肤")
+                    }
+                }
+            }
+            return
+        }
+        if (videoName.isNotEmpty()) {
+            val file = SkinBgStore.videoFile(this, videoName)
+                ?: SkinBgStore.existingVideo(this)
+            if (file == null) {
+                notifyBgFallback("背景视频文件不在，已回退纯色皮肤")
+                return
+            }
+            val startMs = settings.skinBgVideoStartSec * 1000
+            var endMs = settings.skinBgVideoEndSec * 1000
+            if (endMs <= startMs) endMs = startMs + 1000
+            vidView.setSource(file, startMs, endMs)
+            vidView.visibility = View.VISIBLE
+            mediaBgActive = true
+            frame.setBackgroundColor(Color.TRANSPARENT)
+            vidView.play()
+        }
+    }
+
+    private fun notifyBgFallback(msg: String) {
+        mediaBgActive = false
+        bgImageView?.visibility = View.GONE
+        bgVideoView?.visibility = View.GONE
+        bgVideoView?.pause()
+        bgFrame?.setBackgroundColor(skin().bg)
+        if (!bgFallbackNotified) {
+            bgFallbackNotified = true
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
 
     private fun systemFontScale(): Float =
         resources.configuration.fontScale.takeIf { it.isFinite() && it > 0f } ?: 1f
@@ -328,7 +443,8 @@ class ShuxieImeService : InputMethodService() {
         settings = store.loadSettings()
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(skin().bg)
+            // 本体透明：纯色底/图片/视频背景都由最下层 bgFrame 画，本体不盖住背景
+            setBackgroundColor(Color.TRANSPARENT)
             // 全面屏手势防冲突：底部留安全边距
             setPadding(dp(Design.PAD_BAR_H), dp(2f), dp(Design.PAD_BAR_H), dp(6f) + settings.raiseDp.let { dp(it.toFloat()) })
         }
@@ -369,10 +485,37 @@ class ShuxieImeService : InputMethodService() {
 
         root = outer
         contentColumn = column
+        // 背景层：纯色底（默认）/ 图片 / 视频循环片段，叠在键盘本体之下全幅显示
+        bgImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        bgVideoView = LoopSegmentView(this).apply {
+            visibility = View.GONE
+            onError = {
+                if (mediaBgActive) {
+                    notifyBgFallback("背景视频播放失败，已回退纯色皮肤")
+                }
+            }
+        }
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(skin().bg)
+            addView(bgImageView, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            addView(bgVideoView, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            addView(outer, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
+        bgFrame = frame
+        applySkinBackground()
         rebuildToolbar()
         rebuildCandidates()
         rebuildKeyboard()
-        return outer
+        return frame
     }
 
     private fun matchWrap() = LinearLayout.LayoutParams(
@@ -391,7 +534,9 @@ class ShuxieImeService : InputMethodService() {
 
     private fun rebuildAll() {
         val view = root ?: return
-        view.setBackgroundColor(skin().bg)
+        applySkinBackground()
+        if (!mediaBgActive) bgFrame?.setBackgroundColor(skin().bg)
+        view.setBackgroundColor(Color.TRANSPARENT)
         view.setPadding(dp(Design.PAD_BAR_H), dp(2f), dp(Design.PAD_BAR_H), dp(6f) + dp(settings.raiseDp.toFloat()))
         if (view.childCount == 3) {
             applyOneHand(view, view.getChildAt(0), view.getChildAt(2))
@@ -452,7 +597,7 @@ class ShuxieImeService : InputMethodService() {
     private fun rebuildToolbar() {
         val row = toolbarRow ?: return
         row.removeAllViews()
-        row.setBackgroundColor(skin().bg)
+        row.setBackgroundColor(barBgColor())
         // 语言切换在键盘下边中/英键，工具栏不再放语言胶囊；
         // 右上角固定关闭键盘（搜狗等正常输入法惯例）。
         // 图标统一线条风格；只有九键/全键、符号用文字（信息本身是文字）。
@@ -644,6 +789,92 @@ class ShuxieImeService : InputMethodService() {
         return tv
     }
 
+    // ---------------- 长按滑动选单键候选 ----------------
+
+    private fun showSlideOptions(options: List<String>, pick: (String) -> Unit) {
+        slideOptions = options
+        slidePick = pick
+        slideHighlight = -1
+        rebuildCandidates()
+    }
+
+    private fun cancelSlideOptions() {
+        if (slideOptions.isEmpty()) return
+        slideOptions = emptyList()
+        slidePick = null
+        slideHighlight = -1
+        slideOptionViews.clear()
+        rebuildCandidates()
+    }
+
+    private fun slideIndexAt(rawX: Float): Int {
+        val container = candidateRow ?: return -1
+        val w = container.width
+        if (w <= 0 || slideOptions.isEmpty()) return -1
+        val loc = IntArray(2)
+        container.getLocationOnScreen(loc)
+        val xIn = rawX - loc[0]
+        val idx = (xIn / (w.toFloat() / slideOptions.size)).toInt()
+        return idx.coerceIn(0, slideOptions.size - 1)
+    }
+
+    private fun slideOptionAt(rawX: Float): String? =
+        slideOptions.getOrNull(slideIndexAt(rawX))
+
+    private fun updateSlideHighlight(rawX: Float) {
+        val idx = slideIndexAt(rawX)
+        if (idx >= 0 && idx != slideHighlight) {
+            slideHighlight = idx
+            styleSlideViews()
+        }
+    }
+
+    private fun styleSlideViews() {
+        val sk = skin()
+        slideOptionViews.forEachIndexed { i, v ->
+            val hl = i == slideHighlight
+            v.background = GradientDrawable().apply {
+                cornerRadius = dp(Design.RADIUS_PILL).toFloat()
+                setColor(if (hl) Design.accentSoft(sk) else sk.keyBg)
+                setStroke(dp(1f), Design.hairline(sk))
+            }
+            v.setTextColor(if (hl) sk.accent else sk.candidateText)
+            v.applyFont(medium = hl)
+        }
+    }
+
+    /** 滑动选单条：占满候选栏一行，手指滑到哪一项哪项高亮，松手选它。 */
+    private fun renderSlideStrip(container: LinearLayout) {
+        slideOptionViews.clear()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        container.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(Design.BAR_CANDIDATE_ROW_DP)
+        ))
+        slideOptions.forEach { opt ->
+            val tv = TextView(this).apply {
+                text = opt
+                textSize = fitTextSp(
+                    18f * settings.fontScale, Design.BAR_CANDIDATE_ROW_DP
+                )
+                applyFont()
+                setTextColor(skin().candidateText)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setSingleLine(true)
+                includeFontPadding = false
+                contentDescription = "长按候选 $opt，手指滑到它松手选取"
+            }
+            slideOptionViews += tv
+            row.addView(tv, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
+            ).apply { setMargins(dp(2f), dp(3f), dp(2f), dp(3f)) })
+        }
+        styleSlideViews()
+    }
+
     private fun rebuildCandidates(composingTextOverride: String? = null) {
         val container = candidateRow ?: return
         // 两行式候选栏（搜狗惯例，Lee 要求）：
@@ -661,8 +892,15 @@ class ShuxieImeService : InputMethodService() {
         container.visibility = if (bar.showCandidateBar) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (bar.showToolbar) View.VISIBLE else View.GONE
         container.removeAllViews()
-        container.setBackgroundColor(skin().bg)
+        container.setBackgroundColor(barBgColor())
         composingLabel?.visibility = View.GONE
+
+        // 长按滑动选单键中：候选栏整行换成单键候选条，松手选完恢复原候选栏
+        if (slideOptions.isNotEmpty()) {
+            container.visibility = View.VISIBLE
+            renderSlideStrip(container)
+            return
+        }
 
         fun barRow(heightDp: Float): LinearLayout {
             val r = LinearLayout(this).apply {
@@ -1022,6 +1260,7 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun clearComposing(commit: Boolean) {
+        cancelSlideOptions()
         if (commit) commitComposingRaw()
         editSegment = null
         composing = ""
@@ -1262,6 +1501,118 @@ class ShuxieImeService : InputMethodService() {
         }
     }
 
+    /**
+     * 九键数字追加进当前组字：点段编辑时只改选中段（按 composing 里该段当前
+     * 数字拼，不用段的显示拼音，拼字母会把数字串冲毁、候选全灭）；锁定只解除
+     * 与该段重叠的、之前的保留；隔断按长度差平移，段后内容原样不动。
+     * 长按滑选字母走的是同一条路（字母先换成它电话键上的数字）。
+     */
+    private fun appendNineDigit(digit: Char) {
+        val seg = editSegment
+        if (seg != null) {
+            val start = seg.start.coerceIn(0, composing.length)
+            val end = seg.end.coerceIn(start, composing.length)
+            val curSeg = ComposingEdit.Segment(start, end, seg.text)
+            val replacement = if (editFresh) {
+                digit.toString()
+            } else {
+                composing.substring(start, end) + digit
+            }
+            val (next, newSeg) = ComposingEdit.replace(composing, curSeg, replacement)
+            composing = next
+            editSegment = newSeg
+            editFresh = false
+            lockedSyllables = T9Filter.pruneForEdit(lockedSyllables, seg.start)
+            nineSeparators = SeparatorInput.adjustForReplacement(
+                nineSeparators, seg.start, seg.end,
+                replacement.length - (end - start)
+            )
+        } else {
+            composing = T9Input.onDigit(composing, digit).composing
+        }
+        updateComposing()
+    }
+
+    /** 九键长按滑选落点：字母进当前段（点段编辑时只改该段）、数字直接上屏。 */
+    private fun nineSlidePick(digit: Char): (String) -> Unit = { opt ->
+        feedback()
+        if (T9LongPress.isDigitPick(opt, digit)) {
+            // 选数字：先把当前组字按原规则上屏（有首选候选用首选），再上这个数字，
+            // 不进数字串重新组字
+            commitComposingRaw()
+            commitText(opt)
+        } else {
+            val d = opt.firstOrNull()?.let { T9LongPress.digitForLetter(it) }
+            if (d != null) appendNineDigit(d)
+        }
+    }
+
+    private fun deAccentsFor(ch: Char): List<String> = when (ch.lowercaseChar()) {
+        'a' -> listOf("ä", "à", "á", "â")
+        'o' -> listOf("ö", "ò", "ó", "ô")
+        'u' -> listOf("ü", "ù", "ú", "û")
+        's' -> listOf("ß")
+        'e' -> listOf("é", "è", "ê")
+        else -> emptyList()
+    }
+
+    /** 全键字母键的长按滑选：中文全拼与英文/德文才有；双拼/五笔/日韩不给（各走各的码）。 */
+    private fun fullSlideOptionsFor(ch: Char): Pair<List<String>, ((String) -> Unit)?> {
+        if (settings.lang == Lang.JA || settings.lang == Lang.KO) {
+            return emptyList<String>() to null
+        }
+        if (settings.lang == Lang.ZH &&
+            (settings.keyboardMode == KeyboardMode.WUBI ||
+                settings.keyboardMode == KeyboardMode.SHUANGPIN)
+        ) {
+            return emptyList<String>() to null
+        }
+        val foreign = settings.lang == Lang.EN || settings.lang == Lang.DE
+        val accents = if (settings.lang == Lang.DE) deAccentsFor(ch) else emptyList()
+        val opts = FullSlideOptions.options(ch, english = foreign, accents = accents)
+        if (opts.size < 2) return emptyList<String>() to null
+        return opts to { opt -> onFullSlidePick(ch, opt) }
+    }
+
+    /** 全键滑选落点：本键大小写字母/变音按原字母路径进组字；键上角标数字/符号先上屏组字再上标。 */
+    private fun onFullSlidePick(ch: Char, opt: String) {
+        feedback()
+        val lower = ch.lowercaseChar()
+        val upper = ch.uppercaseChar()
+        val accent = settings.lang == Lang.DE &&
+            deAccentsFor(ch).any { it.equals(opt, ignoreCase = true) }
+        val letterLike = accent ||
+            (opt.length == 1 && (opt[0] == lower || opt[0] == upper))
+        when {
+            letterLike && settings.lang == Lang.ZH -> {
+                if (opt[0] == upper && opt[0] != lower) {
+                    // 大写字母不是拼音字母：先上屏组字，再上这个字母本身
+                    commitComposingRaw()
+                    commitText(opt)
+                } else {
+                    // 小写：走段编辑/续打原路径，前后段不破坏
+                    onChar(lower)
+                }
+            }
+            letterLike -> { // EN / DE（含变音字母）
+                if (ForeignSpell.directCommit(settings.enSpellMode)) {
+                    commitComposingRaw()
+                    commitText(opt)
+                } else {
+                    composing += opt
+                    updateComposing()
+                }
+                val shiftChanged = shiftOn && !capsLock
+                if (!capsLock) shiftOn = false
+                if (shiftChanged) rebuildKeyboard()
+            }
+            else -> { // 键上角标数字/符号
+                commitComposingRaw()
+                commitText(opt)
+            }
+        }
+    }
+
     private fun onChar(ch: Char) {
         feedback()
         when {
@@ -1285,34 +1636,8 @@ class ShuxieImeService : InputMethodService() {
             settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.NINE -> {
                 if (ch.isDigit()) {
                     // 点按数字键只进组合态出候选，绝不直接上屏数字；
-                    // 点选了拼音段时，打字替换该段。
-                    val seg = editSegment
-                    if (seg != null) {
-                        // 追加按 composing 里该段当前数字拼，不用段的显示文本
-                        // （九键段文本是拼音，拼进去会把数字串冲成字母、候选全灭）；
-                        // 锁定只解除与该段重叠的、之前的保留；隔断按长度差平移，
-                        // 该段之后的数字与拼音切分原样不动。
-                        val replacement = if (editFresh) {
-                            ch.toString()
-                        } else {
-                            composing.substring(seg.start, seg.end) + ch
-                        }
-                        val (next, newSeg) =
-                            ComposingEdit.replace(composing, seg, replacement)
-                        composing = next
-                        editSegment = newSeg
-                        editFresh = false
-                        lockedSyllables = T9Filter.pruneForEdit(
-                            lockedSyllables, seg.start
-                        )
-                        nineSeparators = SeparatorInput.adjustForReplacement(
-                            nineSeparators, seg.start, seg.end,
-                            replacement.length - (seg.end - seg.start)
-                        )
-                    } else {
-                        composing = T9Input.onDigit(composing, ch).composing
-                    }
-                    updateComposing()
+                    // 点选了拼音段时，打字只替换该段
+                    appendNineDigit(ch)
                 } else commitText(ch.toString())
             }
             settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.WUBI -> {
@@ -1431,6 +1756,10 @@ class ShuxieImeService : InputMethodService() {
         val longAction: (() -> Unit)? = null,
         // 按下气泡放大显示的文字（全键字母大写、九键字母串）；空表示不弹气泡
         val bubble: String = "",
+        // 长按单键滑选：长按后候选栏出现这一键的候选条，手指滑到哪项松手选哪项；
+        // 短按行为不变。空表示这个键没有长按滑选
+        val slideOptions: List<String> = emptyList(),
+        val onSlidePick: ((String) -> Unit)? = null,
         val action: () -> Unit
     )
 
@@ -1515,29 +1844,92 @@ class ShuxieImeService : InputMethodService() {
             val isSpace = key.desc.startsWith("空格")
             var startX = 0f
             var moved = 0
+            // 长按滑选的本地状态：按下先记时，长按时限到才出条；时限内移动超距离取消，
+            // 松手若已出条按当前手指位置选条目并拦下点击，时限内松手则走正常短按
+            var slideDownX = 0f
+            var slideDownY = 0f
+            var slideActive = false
+            var slideTimeout: Runnable? = null
+            val slideSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
             setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         startX = event.x; moved = 0
                         if (key.bubble.isNotEmpty()) showKeyBubble(view, key.bubble)
+                        val pick = key.onSlidePick
+                        if (key.slideOptions.isNotEmpty() && pick != null) {
+                            slideDownX = event.x; slideDownY = event.y; slideActive = false
+                            val r = Runnable {
+                                slideActive = true
+                                dismissKeyBubble()
+                                showSlideOptions(key.slideOptions, pick)
+                            }
+                            slideTimeout = r
+                            handler.postDelayed(
+                                r, ViewConfiguration.getLongPressTimeout().toLong()
+                            )
+                        }
                         false
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        if (isSpace) {
-                            val dx = event.x - startX
-                            val steps = (dx / dp(18f)).toInt()
-                            if (steps != moved) {
-                                val dir = if (steps > moved) 1 else -1
-                                repeat(abs(steps - moved)) { moveCursor(dir) }
-                                moved = steps
+                        when {
+                            slideActive -> {
+                                updateSlideHighlight(event.rawX)
+                                true
                             }
-                            abs(dx) > dp(24f)
-                        } else false
+                            slideTimeout != null -> {
+                                val dx = event.x - slideDownX
+                                val dy = event.y - slideDownY
+                                if (dx * dx + dy * dy > slideSlop * slideSlop) {
+                                    slideTimeout?.let { handler.removeCallbacks(it) }
+                                    slideTimeout = null
+                                }
+                                if (isSpace) {
+                                    val sdx = event.x - startX
+                                    val steps = (sdx / dp(18f)).toInt()
+                                    if (steps != moved) {
+                                        val dir = if (steps > moved) 1 else -1
+                                        repeat(abs(steps - moved)) { moveCursor(dir) }
+                                        moved = steps
+                                    }
+                                    abs(sdx) > dp(24f)
+                                } else false
+                            }
+                            isSpace -> {
+                                val dx = event.x - startX
+                                val steps = (dx / dp(18f)).toInt()
+                                if (steps != moved) {
+                                    val dir = if (steps > moved) 1 else -1
+                                    repeat(abs(steps - moved)) { moveCursor(dir) }
+                                    moved = steps
+                                }
+                                abs(dx) > dp(24f)
+                            }
+                            else -> false
+                        }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         dismissKeyBubble()
                         stopDeleteRepeat()
-                        isSpace && moved != 0 && event.action == MotionEvent.ACTION_UP
+                        when {
+                            slideActive -> {
+                                slideActive = false
+                                slideTimeout = null
+                                val chosen = slideOptionAt(event.rawX)
+                                val pick = slidePick
+                                cancelSlideOptions()
+                                if (event.action == MotionEvent.ACTION_UP && chosen != null) {
+                                    pick?.invoke(chosen)
+                                }
+                                true
+                            }
+                            slideTimeout != null -> {
+                                slideTimeout?.let { handler.removeCallbacks(it) }
+                                slideTimeout = null
+                                false
+                            }
+                            else -> isSpace && moved != 0 && event.action == MotionEvent.ACTION_UP
+                        }
                     }
                     else -> false
                 }
@@ -1684,6 +2076,7 @@ class ShuxieImeService : InputMethodService() {
 
     private fun rebuildKeyboard() {
         val area = keyboardArea?: return
+        cancelSlideOptions()
         dismissKeyBubble()
         // 键盘整块重建：旧手写板随视图一起丢弃，引用一并清掉防残留
         clearHandwritingPad()
@@ -1693,7 +2086,7 @@ class ShuxieImeService : InputMethodService() {
         nineOneKey = null
         fullShiftKey = null
         area.removeAllViews()
-        area.setBackgroundColor(skin().bg)
+        area.setBackgroundColor(barBgColor())
         when (panel) {
             Panel.TOOLBOX -> buildToolbox(area)
             Panel.PHRASES -> buildPhrasesPanel(area)
@@ -1741,20 +2134,6 @@ class ShuxieImeService : InputMethodService() {
         else -> ch.toString()
     }
 
-    private fun longPressFor(ch: Char): List<String> = when {
-        // 双拼/五笔下长按出数字会打断组字，不给字母长按项（各走各的码）
-        settings.lang == Lang.ZH &&
-            (settings.keyboardMode == KeyboardMode.WUBI ||
-                settings.keyboardMode == KeyboardMode.SHUANGPIN) -> emptyList()
-        settings.lang == Lang.DE && ch == 'a' -> listOf("ä", "à", "á", "â")
-        settings.lang == Lang.DE && ch == 'o' -> listOf("ö", "ò", "ó", "ô")
-        settings.lang == Lang.DE && ch == 'u' -> listOf("ü", "ù", "ú", "û")
-        settings.lang == Lang.DE && ch == 's' -> listOf("ß")
-        settings.lang == Lang.DE && ch == 'e' -> listOf("é", "è", "ê")
-        ch in "qwertyuiop" -> listOf("1234567890"["qwertyuiop".indexOf(ch)].toString())
-        else -> emptyList()
-    }
-
     private fun buildFullKeys(area: LinearLayout) {
         // 不再单独占一行数字行：全键总高与九键一致（实机反馈切换跳高）。
         // 数字改在字母键长按 q-p 出（英文/中文全拼）；双拼/五笔长按不给数字，
@@ -1788,9 +2167,11 @@ class ShuxieImeService : InputMethodService() {
             // 外文第三行要塞「拼写」键，字母各缩到 6/7 宽，整行仍 10 权不跳高
             val letterWeight = if (rowIndex == 2 && foreign) 6f / 7f else 1f
             rowStr.forEachIndexed { letterIndex, ch ->
+                val slide = fullSlideOptionsFor(ch)
                 keys += Key(
                     keyLabel(ch), weight = letterWeight,
-                    longPress = longPressFor(ch),
+                    slideOptions = slide.first,
+                    onSlidePick = slide.second,
                     bubble = ch.uppercase()
                 ) { onChar(ch)}
                 // 外文键盘：第三行首字母之后、正对底行逗号键上方的「拼写」键。
@@ -2088,19 +2469,9 @@ class ShuxieImeService : InputMethodService() {
             return view
         }
         fun nineKey(digit: Char, letters: String) =
-        Key(letters, sub = digit.toString(), desc = "$digit $letters", bubble = letters,
-            longAction = {
-                feedback()
-                val r = T9Input.onLongPressDigit(digit)
-                composing = r.composing
-                lockedSyllables = emptyList()
-                nineSeparators = emptySet()
-                candidates = emptyList()
-                ic()?.finishComposingText()
-                if (r.commit.isNotEmpty()) commitText(r.commit)
-                rebuildCandidates()
-                refreshComposingKeys()
-            }) { onChar(digit) }
+        Key(letters, sub = digit.toString(), desc = "$digit $letters，长按滑动选择单键候选", bubble = letters,
+            slideOptions = T9LongPress.options(digit, letters),
+            onSlidePick = nineSlidePick(digit)) { onChar(digit) }
 
         // 左列：标点竖排 / 音节筛选列（跨 3 行）+ 符
         val leftCol = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[0])
@@ -2119,10 +2490,15 @@ class ShuxieImeService : InputMethodService() {
         // 1/4/7/123 列：1 键组字时变分词
         val col1 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[1])
         nineOneKey = columnKey(col1, Key(
-            "@/.", sub = "1", desc = "1 @/.", bubble = "@/.",
-            longAction = {
-                if (composing.isEmpty()) {
-                    showLongPressOptions(listOf("1", "@", "/", ".", "，", "。", "？", "！"))
+            "@/.", sub = "1", desc = "1 @/.，长按滑动选择", bubble = "@/.",
+            slideOptions = listOf("1", "@", "/", "."),
+            onSlidePick = { opt ->
+                feedback()
+                if (opt == "1") {
+                    commitComposingRaw()
+                    commitText("1")
+                } else {
+                    onPunctuation(opt)
                 }
             }
         ) {
@@ -3574,6 +3950,24 @@ class ShuxieImeService : InputMethodService() {
 
     /** 自定义皮肤：背景/按键底/按键文字/强调四排色板，点选即存盘生效，可恢复默认。
      *  内容套滚动区与键盘区等高，不把面板撑出屏幕；夜间优先于自定义（色板点选会关夜间）。 */
+    /** 跳到 App 设置页上传皮肤背景图片/视频（系统选择器须在 Activity 里拉起）。 */
+    private fun openSkinBgPicker(image: Boolean) {
+        try {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                setClass(this@ShuxieImeService, MainActivity::class.java)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                putExtra("skin_bg", if (image) "image" else "video")
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(
+                this@ShuxieImeService,
+                "打不开上传页面：${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun buildCustomSkinPanel(area: LinearLayout) {
         panelTitle(area, "自定义皮肤")
         val scroll = ScrollView(this)
@@ -3632,6 +4026,27 @@ class ShuxieImeService : InputMethodService() {
             settings.nightMode = false
             store.saveSettings(settings)
         }
+        fun actionRow(text: String, desc: String, action: () -> Unit) {
+            container.addView(TextView(this@ShuxieImeService).apply {
+                    this.text = text
+                    textSize = fitTextSp(Design.TEXT_PANEL_ITEM * settings.fontScale, 48f)
+                    applyFont(medium = true)
+                    setTextColor(skin().accent)
+                    gravity = Gravity.CENTER
+                    includeFontPadding = false
+                    background = pressedBackground(
+                        skin().keyBg, dp(Design.RADIUS_CARD).toFloat(), stroke = true
+                    )
+                    isClickable = true
+                    contentDescription = desc
+                    setOnClickListener {
+                        feedback()
+                        action()
+                    }
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)
+                ).apply { setMargins(dp(14f), dp(6f), dp(14f), dp(6f)) })
+        }
         sectionLabel("键盘背景")
         swatchRow(settings.customBg, Skins.CUSTOM_BG_COLORS) { applyCustom(bg = it) }
         sectionLabel("按键底色")
@@ -3660,6 +4075,27 @@ class ShuxieImeService : InputMethodService() {
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48f)
             ).apply { setMargins(dp(14f), dp(10f), dp(14f), dp(10f)) })
+        sectionLabel("背景图片 / 视频（上传）")
+        actionRow(
+            if (settings.skinBgImage.isNotEmpty()) "更换背景图片" else "上传图片背景",
+            "上传图片做键盘背景"
+        ) { openSkinBgPicker(image = true) }
+        actionRow(
+            if (settings.skinBgVideo.isNotEmpty()) "更换背景视频" else "上传视频背景",
+            "上传视频，截取几秒循环做键盘背景"
+        ) { openSkinBgPicker(image = false) }
+        if (settings.hasSkinBackground) {
+            actionRow("移除背景（回到纯色皮肤）", "移除图片或视频背景，回到纯色皮肤") {
+                SkinBgStore.clearAll(this@ShuxieImeService)
+                settings.skinBgImage = ""
+                settings.skinBgVideo = ""
+                settings.skinBgVideoStartSec = 0
+                settings.skinBgVideoEndSec = 0
+                store.saveSettings(settings)
+                appliedBgKey = "__removed__"
+                rebuildAll()
+            }
+        }
         scroll.addView(container)
         area.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(4) + dp(10f)

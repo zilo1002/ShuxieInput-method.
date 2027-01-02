@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.5 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.6 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.5 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.6 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.5）：
+按实际代码核实（0.1.2.6）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -148,7 +148,7 @@
 | 触发方式 | 适用场景 | 功能 |
 |---------|---------|------|
 | 空格键左右滑动 | 输入中 | 移动光标 |
-| 长按按键 | 全键键盘 | 输入数字、符号或变音字母 |
+| 长按按键滑动 | 九键/全键 | 出现该键自己的候选条（九键 ABC/数字/abc、全键字母/角标/小写），滑到哪项松手选哪项；短按不变 |
 | 双击空格 | 句末 | 输入句号（可关闭） |
 
 ## 🛠 技术栈
@@ -187,7 +187,13 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.5 的下一版是 0.1.2.6）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.6 的下一版是 0.1.2.7）。
+
+### [0.1.2.6] — 2027-01-02
+
+- 新增（按参考视频）：九键与全键长按单个键，候选栏整行换成这一键自己的候选条，手指滑到哪一项哪项高亮、松手选哪一项——九键是「大写字母 + 本键数字 + 小写字母」（如 2 键 A B C 2 a b c），全键是「大写字母 + 键上角标（顶行数字、英文主行 @#$%'*& 与左括号、德语变音字母）+ 小写字母」。没滑选松手取消、不误触原键功能，短按行为完全不变。九键选字母进当前正在组的那段拼音（点段编辑状态只改该段，前后段、锁定与长句尾巴原样保留；九键组字存数字码，字母按它在电话键上的数字进入该段）；选数字（或全键选角标）先把当前组字按原规则上屏再上那个数字/符号，不进数字串重新组字。全键双拼/五笔与日韩键盘不给长按滑选（各走各的码），符号面板原长按弹窗不变
+- 新增：键盘皮肤可上传图片或视频做背景（App「键盘与皮肤」页与键盘内自定义皮肤面板同一入口）——图片选好即拷进应用私有目录设为背景并持久化，超过 20MB 或图片无法读取会明确提示失败原因、不假装生效；视频可拖滑杆按秒截取一段（最长 30 秒），预览循环播所截片段，保存后键盘背景静音循环播选中的那几秒（只保存原文件与起止秒数、循环区间播放不转码另存，设置里可看清起止秒），键盘隐藏时暂停、重新显示续播。图片/视频二选一、换新覆盖旧的存储并清理旧文件，页内有预览与「移除背景（回到纯色皮肤）」入口。实现走硬件解码表面、没有逐帧软件重绘、不抢音频焦点，图片后台采样解码，键盘调节与快速打字不因此重建背景；视频文件不在/解码失败回退纯色并提示。夜间模式不显示图片/视频背景（走墨黑纯色底，关夜间恢复）
+- 说明：debug 测试构建，未经真机验证（长按滑选、点段编辑里滑选字母改段、图片/视频背景与截取循环均待真机复测）
 
 ### [0.1.2.5] — 2027-01-02
 
@@ -392,7 +398,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.5 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.6 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -440,7 +446,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.5 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.6 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -460,7 +466,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.5):
+Verified against the actual code (0.1.2.6):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -476,7 +482,7 @@ Verified against the actual code (0.1.2.5):
 | Trigger | Applies to | Function |
 |---------|---------|------|
 | Swipe on space bar | While typing | Move cursor |
-| Long-press a key | Full-key keyboard | Numbers, symbols, or accented letters |
+| Long-press and slide | 9-key / full keyboard | That key's own options appear (9-key ABC/digit/abc, full-key letter/corner/lowercase); release on an item to pick it; taps unchanged |
 | Double-tap space | End of sentence | Insert period (can be disabled) |
 
 ## 🛠 Tech Stack
@@ -515,7 +521,13 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.5 is 0.1.2.6).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.6 is 0.1.2.7).
+
+### [0.1.2.6] — 2027-01-02
+
+- New (per the reference video): long-pressing a single key on the 9-key and full keyboards swaps the candidate bar for that key's own options strip — slide your finger to an item and release to pick it. 9-key: uppercase letters, this key's digit, lowercase letters (e.g. key 2: A B C 2 a b c); full keyboard: uppercase letter, the key's corner label (top-row digits, English home-row @#$%'*& and left bracket, German accented letters), lowercase letter. Releasing without choosing cancels without triggering the key; taps are unchanged. A 9-key letter joins the segment being composed (in tap-segment edit mode only that segment changes; earlier/later segments, locks and long-sentence tails are preserved — 9-key composing stores digit codes, so a letter enters its segment as that key's digit); picking a digit (or a full-key corner label) commits the current composition first, then the digit/symbol itself, never re-interpreted as a digit string. Chinese double-pinyin/Wubi and Japanese/Korean keyboards get no long-press slide (their own codes); the symbol panel's long-press dialog is unchanged
+- New: keyboard skins can use an uploaded image or video as background (same entry on the app's Keyboard & Skin page and in the in-keyboard custom skin panel). An image is copied into app-private storage, persisted, and shown full-bleed; files over 20MB or unreadable images fail with a clear message instead of pretending to work. A video can be trimmed by second-level sliders to a segment of at most 30 seconds, previewed looping, and then saved: the keyboard background plays that segment muted and looping (the original file plus start/end seconds are stored — range looping, no transcoded copy), pausing when the keyboard hides and resuming when it shows again. Image and video are mutually exclusive, replacing cleans up the old files, and the page offers previews and a "remove background (back to the solid-color skin)" entry. Playback uses a hardware-decoded surface with no per-frame software redraw and no audio focus; images are sampled on a background thread; keyboard adjustment and fast typing do not restart the background. Missing files or decode failures fall back to the solid skin with a notice. Night mode hides image/video backgrounds (solid black base; turning it off restores them)
+- Note: debug test build, not yet verified on a real device (long-press slide selection, letter picks inside segment editing, and image/video backgrounds with trimming all await on-device testing)
 
 ### [0.1.2.5] — 2027-01-02
 

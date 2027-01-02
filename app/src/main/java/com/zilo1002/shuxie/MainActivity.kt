@@ -13,8 +13,10 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -24,7 +26,9 @@ import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.ime.BundledFont
 import com.zilo1002.shuxie.ime.Design
+import com.zilo1002.shuxie.ime.LoopSegmentView
 import com.zilo1002.shuxie.ime.Skin
+import com.zilo1002.shuxie.ime.SkinBgStore
 import com.zilo1002.shuxie.ime.Skins
 import kotlin.math.roundToInt
 
@@ -39,6 +43,13 @@ class MainActivity : Activity() {
     private var tabPages: List<LinearLayout> = emptyList()
     private var tabButtons: List<TextView> = emptyList()
     private var tabScroll: ScrollView? = null
+
+    // 皮肤背景预览播放器（须随界面重建释放，避免旧预览继续播）
+    private val skinBgViews = mutableListOf<LoopSegmentView>()
+    // 视频截取进行中的状态：待截取文件在 skin_bg/pending_video.*，这里只记时长与起止秒
+    private var pendingVideoDurationSec: Int = 0
+    private var pendingStartSec: Int = 0
+    private var pendingEndSec: Int = 0
 
     // 与键盘同一套配色：跟随当前皮肤/夜间/自定义皮肤（存盘值），不再写死宣纸色；
     // 界面在打开时取色，页内改夜间后重开本页生效
@@ -78,6 +89,26 @@ class MainActivity : Activity() {
         if (intent?.getBooleanExtra("request_mic", false) == true) {
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 1001)
         }
+        // 键盘内自定义皮肤面板跳来上传背景：直接停在皮肤页并拉起对应选择器
+        when (intent?.getStringExtra("skin_bg")) {
+            "image" -> { currentTab = 1; showTab(); pickSkinMedia(image = true) }
+            "video" -> { currentTab = 1; showTab(); pickSkinMedia(image = false) }
+        }
+    }
+
+    override fun onDestroy() {
+        skinBgViews.forEach { it.release() }
+        skinBgViews.clear()
+        super.onDestroy()
+    }
+
+    private fun pickSkinMedia(image: Boolean) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (image) "image/*" else "video/*"
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, if (image) REQ_BG_IMAGE else REQ_BG_VIDEO)
     }
 
     override fun onRequestPermissionsResult(
@@ -163,6 +194,8 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
+        skinBgViews.forEach { it.release() }
+        skinBgViews.clear()
         val settings = store.loadSettings()
         // 分页结构：6 页各一容器，只显示当前页（全部内容仍一次建好，
         // 各页入口与原单页一致；buildUi 重建后停在 currentTab，不跳回首页）
@@ -331,6 +364,194 @@ class MainActivity : Activity() {
             settings.customKeyText = 0; settings.customAccent = 0
             store.saveSettings(settings); buildUi()
         })
+
+
+        col.addView(title("背景图片 / 视频"))
+        col.addView(body(
+            "上传图片或视频做键盘背景，图片和视频二选一，换新自动清掉旧的。" +
+                "视频可截取一段（最长 30 秒）循环播放：只保存起止秒数、不转码，" +
+                "键盘隐藏时暂停、重新显示续播。图片不超过 20MB，视频不超过 100MB。"
+        ))
+        when {
+            settings.skinBgImage.isNotEmpty() -> {
+                col.addView(body("当前背景：图片"))
+                val f = SkinBgStore.imageFile(this, settings.skinBgImage)
+                    ?: SkinBgStore.existingImage(this)
+                if (f != null) {
+                    val iv = ImageView(this).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setImageBitmap(SkinBgStore.decodeSampled(f, 720))
+                    }
+                    col.addView(iv, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(150f)
+                    ))
+                } else {
+                    col.addView(body("背景图片文件不在，键盘会回退纯色；重新上传即可。"))
+                }
+            }
+            settings.skinBgVideo.isNotEmpty() -> {
+                col.addView(body(
+                    "当前背景：视频第 ${settings.skinBgVideoStartSec}–" +
+                        "${settings.skinBgVideoEndSec} 秒循环播放"
+                ))
+                val f = SkinBgStore.videoFile(this, settings.skinBgVideo)
+                    ?: SkinBgStore.existingVideo(this)
+                if (f != null) {
+                    val pv = LoopSegmentView(this)
+                    skinBgViews += pv
+                    pv.setSource(
+                        f,
+                        settings.skinBgVideoStartSec * 1000,
+                        settings.skinBgVideoEndSec * 1000
+                    )
+                    col.addView(pv, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(160f)
+                    ))
+                    if (currentTab == 1) pv.play()
+                } else {
+                    col.addView(body("背景视频文件不在，键盘会回退纯色；重新上传即可。"))
+                }
+            }
+            else -> col.addView(body("当前背景：纯色皮肤"))
+        }
+        col.addView(button("上传图片背景") { pickSkinMedia(image = true) })
+        col.addView(button("上传视频背景") { pickSkinMedia(image = false) })
+        if (settings.hasSkinBackground) {
+            col.addView(button("移除背景（回到纯色皮肤）") {
+                SkinBgStore.clearAll(this)
+                SkinBgStore.clearPending(this)
+                settings.skinBgImage = ""
+                settings.skinBgVideo = ""
+                settings.skinBgVideoStartSec = 0
+                settings.skinBgVideoEndSec = 0
+                store.saveSettings(settings)
+                toast("背景已移除，已回到纯色皮肤")
+                buildUi()
+            })
+        }
+        val pendingVideo = SkinBgStore.pendingVideo(this)
+        if (pendingVideo != null) {
+            val dur = if (pendingVideoDurationSec > 0) {
+                pendingVideoDurationSec
+            } else {
+                SkinBgStore.probeDurationSec(pendingVideo)
+            }
+            if (dur > 0) {
+                if (pendingEndSec <= pendingStartSec || pendingEndSec > dur ||
+                    pendingStartSec >= dur
+                ) {
+                    pendingStartSec = 0
+                    pendingEndSec = minOf(dur, 5)
+                }
+                col.addView(title("截取视频片段"))
+                col.addView(body(
+                    "视频共 ${dur} 秒。拖动滑杆选起止秒数（秒级，最长截 30 秒），" +
+                        "下面预览循环播放所截片段，保存后键盘背景就播这一段。"
+                ))
+                val pv = LoopSegmentView(this)
+                skinBgViews += pv
+                pv.setSource(
+                    pendingVideo, pendingStartSec * 1000, pendingEndSec * 1000
+                )
+                col.addView(pv, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(170f)
+                ))
+                if (currentTab == 1) pv.play()
+                val startLabel = body("起始：第 ${pendingStartSec} 秒")
+                col.addView(startLabel)
+                val startBar = SeekBar(this).apply {
+                    max = dur
+                    progress = pendingStartSec
+                }
+                col.addView(startBar)
+                val endLabel = body("结束：第 ${pendingEndSec} 秒")
+                col.addView(endLabel)
+                val endBar = SeekBar(this).apply {
+                    max = dur
+                    progress = pendingEndSec
+                }
+                col.addView(endBar)
+                startBar.setOnSeekBarChangeListener(
+                    object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(
+                            sb: SeekBar?, progress: Int, fromUser: Boolean
+                        ) {
+                            if (!fromUser) return
+                            var v = progress
+                            if (v >= pendingEndSec) v = pendingEndSec - 1
+                            pendingStartSec = v.coerceIn(0, dur - 1)
+                            sb?.progress = pendingStartSec
+                            startLabel.text = "起始：第 ${pendingStartSec} 秒"
+                        }
+                        override fun onStartTrackingTouch(sb: SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: SeekBar?) {
+                            pv.setSource(
+                                pendingVideo,
+                                pendingStartSec * 1000, pendingEndSec * 1000
+                            )
+                            pv.play()
+                        }
+                    }
+                )
+                endBar.setOnSeekBarChangeListener(
+                    object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(
+                            sb: SeekBar?, progress: Int, fromUser: Boolean
+                        ) {
+                            if (!fromUser) return
+                            var v = progress
+                            if (v <= pendingStartSec) v = pendingStartSec + 1
+                            pendingEndSec = v.coerceIn(1, dur)
+                            sb?.progress = pendingEndSec
+                            endLabel.text = "结束：第 ${pendingEndSec} 秒"
+                        }
+                        override fun onStartTrackingTouch(sb: SeekBar?) {}
+                        override fun onStopTrackingTouch(sb: SeekBar?) {
+                            pv.setSource(
+                                pendingVideo,
+                                pendingStartSec * 1000, pendingEndSec * 1000
+                            )
+                            pv.play()
+                        }
+                    }
+                )
+                col.addView(button("保存这段视频背景") {
+                    try {
+                        val (f, range) = SkinBgStore.commitPendingVideo(
+                            this, pendingStartSec, pendingEndSec
+                        )
+                        val st = store.loadSettings()
+                        st.skinBgVideo = f.name
+                        st.skinBgImage = ""
+                        st.skinBgVideoStartSec = range.first
+                        st.skinBgVideoEndSec = range.second
+                        st.nightMode = false
+                        store.saveSettings(st)
+                        pendingVideoDurationSec = 0
+                        pendingStartSec = 0
+                        pendingEndSec = 0
+                        toast("视频背景已保存：第 ${range.first}–${range.second} 秒循环")
+                        buildUi()
+                    } catch (e: Exception) {
+                        toast(e.message ?: "保存失败")
+                    }
+                })
+                col.addView(button("取消截取") {
+                    SkinBgStore.clearPending(this)
+                    pendingVideoDurationSec = 0
+                    pendingStartSec = 0
+                    pendingEndSec = 0
+                    toast("已取消截取，原背景不变")
+                    buildUi()
+                })
+            } else {
+                col.addView(body("待截取的视频无法读取时长，不能做背景。"))
+                col.addView(button("清除这个视频") {
+                    SkinBgStore.clearPending(this)
+                    buildUi()
+                })
+            }
+        }
 
         // —— 输入设置页
         col = pageInput
@@ -617,6 +838,45 @@ class MainActivity : Activity() {
                     }
                     toast("备份已导出")
                 }
+                REQ_BG_IMAGE -> {
+                    // 图片拷进应用私有存储并验图，成功后才替换旧背景；失败明确提示不假装生效
+                    Thread {
+                        try {
+                            val f = SkinBgStore.saveImage(this, uri)
+                            runOnUiThread {
+                                val st = store.loadSettings()
+                                st.skinBgImage = f.name
+                                st.skinBgVideo = ""
+                                st.skinBgVideoStartSec = 0
+                                st.skinBgVideoEndSec = 0
+                                st.nightMode = false
+                                store.saveSettings(st)
+                                toast("背景图片已设置")
+                                buildUi()
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread { toast(e.message ?: "背景图片设置失败") }
+                        }
+                    }.start()
+                }
+                REQ_BG_VIDEO -> {
+                    // 视频先拷成待截取文件并读时长，之后在皮肤页拖滑杆截几秒再保存
+                    Thread {
+                        try {
+                            val (file, duration) = SkinBgStore.savePendingVideo(this, uri)
+                            pendingVideoDurationSec = duration
+                            pendingStartSec = 0
+                            pendingEndSec = minOf(duration, 5)
+                            runOnUiThread {
+                                currentTab = 1
+                                toast("视频已选好，拖动滑杆截取要循环的几秒")
+                                buildUi()
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread { toast(e.message ?: "视频读取失败") }
+                        }
+                    }.start()
+                }
             }
         } catch (e: Exception) {
             toast("操作失败：${e.message}")
@@ -647,5 +907,7 @@ class MainActivity : Activity() {
         // 与麦克风权限请求码 1001 分开，免得两处 1001 混淆
         private const val REQ_IMPORT = 2001
         private const val REQ_EXPORT = 2002
+        private const val REQ_BG_IMAGE = 2003
+        private const val REQ_BG_VIDEO = 2004
     }
 }

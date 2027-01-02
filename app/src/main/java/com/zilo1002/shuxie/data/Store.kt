@@ -30,10 +30,19 @@ data class Settings(
     var customBg: Int = 0, // 自定义皮肤四色（ARGB），0 = 未自定义走预设皮肤
     var customKeyBg: Int = 0,
     var customKeyText: Int = 0,
-    var customAccent: Int = 0
+    var customAccent: Int = 0,
+    // 皮肤背景媒体：应用私有目录里的文件名（skin_bg/ 下），图片与视频二选一；
+    // 视频背景只保存播放区间（秒），播放时循环这一段，不转码另存文件
+    var skinBgImage: String = "",
+    var skinBgVideo: String = "",
+    var skinBgVideoStartSec: Int = 0,
+    var skinBgVideoEndSec: Int = 0
 ) {
     val hasCustomSkin: Boolean
         get() = customBg != 0 || customKeyBg != 0 || customKeyText != 0 || customAccent != 0
+
+    val hasSkinBackground: Boolean
+        get() = skinBgImage.isNotEmpty() || skinBgVideo.isNotEmpty()
 
     companion object {
         // 工具栏：工具箱 / 常用语 / 表情 / 键盘选择（图标化，见 IME 服务）。
@@ -78,6 +87,10 @@ class Store(context: Context) : PersonalAdjuster {
         s.customKeyBg = prefs.getInt("custom_key_bg", 0)
         s.customKeyText = prefs.getInt("custom_key_text", 0)
         s.customAccent = prefs.getInt("custom_accent", 0)
+        s.skinBgImage = prefs.getString("skin_bg_image", "") ?: ""
+        s.skinBgVideo = prefs.getString("skin_bg_video", "") ?: ""
+        s.skinBgVideoStartSec = prefs.getInt("skin_bg_vstart", 0).coerceAtLeast(0)
+        s.skinBgVideoEndSec = prefs.getInt("skin_bg_vend", 0).coerceAtLeast(0)
         s.nightMode = prefs.getBoolean("night", false)
         s.traditional = prefs.getBoolean("traditional", false)
         s.oneHand = prefs.getInt("onehand", 0).coerceIn(0, 2)
@@ -136,6 +149,10 @@ class Store(context: Context) : PersonalAdjuster {
             .putInt("custom_key_bg", s.customKeyBg)
             .putInt("custom_key_text", s.customKeyText)
             .putInt("custom_accent", s.customAccent)
+            .putString("skin_bg_image", s.skinBgImage)
+            .putString("skin_bg_video", s.skinBgVideo)
+            .putInt("skin_bg_vstart", s.skinBgVideoStartSec)
+            .putInt("skin_bg_vend", s.skinBgVideoEndSec)
             .putBoolean("night", s.nightMode)
             .putBoolean("traditional", s.traditional)
             .putInt("onehand", s.oneHand)
@@ -481,6 +498,14 @@ class Store(context: Context) : PersonalAdjuster {
                 put("keyText", s.customKeyText); put("accent", s.customAccent)
             })
         }
+        if (s.hasSkinBackground) {
+            // 只备份「用图片/视频做背景 + 视频区间」这一设置；媒体文件本体不进备份，
+            // 恢复后文件不在时会回退纯色并给提示（见键盘皮肤背景应用逻辑）
+            root.put("skinBackground", JSONObject().apply {
+                put("image", s.skinBgImage); put("video", s.skinBgVideo)
+                put("vstart", s.skinBgVideoStartSec); put("vend", s.skinBgVideoEndSec)
+            })
+        }
         return root.toString(2)
     }
 
@@ -533,6 +558,14 @@ class Store(context: Context) : PersonalAdjuster {
             s.customAccent = o.optInt("accent", 0)
             saveSettings(s)
             count++
+        }
+        root.optJSONObject("skinBackground")?.let { o ->
+            val s = loadSettings()
+            s.skinBgImage = o.optString("image", "")
+            s.skinBgVideo = o.optString("video", "")
+            s.skinBgVideoStartSec = o.optInt("vstart", 0).coerceAtLeast(0)
+            s.skinBgVideoEndSec = o.optInt("vend", 0).coerceAtLeast(0)
+            saveSettings(s)
         }
         return count
     }
