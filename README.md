@@ -190,6 +190,12 @@ ShuxieInput-method./
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.9 的下一版是 0.1.3.0）。
 
+### [0.1.3.6] — 2027-01-02
+
+- 刚打开就闪退修复（真机反馈「哦不不不崩溃了」「刚打开就闪退了」）：应用入口 MainActivity 的 buildUi() 末尾把底部书签容器重复挂载了两次（outer.addView(tabContainer) 连写两行），同一个子 View 已有父容器时第二次挂载必抛 IllegalStateException，onCreate 第一次建界面就崩，表现为点开 App 立刻闪退、进不到六页。本版删掉重复的那一行只留一次挂载，并加回归扫描：两个大界面文件里不再出现连续重复 addView。启动回归同查的另一条路径——键盘打开即建窗：IME 的 onCreate/onCreateInputView 没有新增预创建，语音识别器只在点语音时创建且失败有捕获，游戏宿主判定查包信息失败回落非游戏，均未见确定崩点，保持原样。触发操作已确认就是「刚打开」，堆栈依据是重复挂载子 View 本身，不编造其它路径。
+- 启动图标路径收尾：新图标空格 pill 原路径带零长度竖线段（v0/v-0），前景与单色图标改成左右半圆弧的干净写法，避免个别系统矢量解析器对退化路径段处理不一致；九宫格键帽布局不变。
+- 说明：本地测试构建，未经真机验证（刚打开是否恢复正常、六页布局、语音、游戏小键盘、新图标、键盘打开即建窗均待真机复测）。
+
 ### [0.1.3.5] — 2027-01-02
 
 - 语音真识别（真机反馈「语音输入是假的」）：旧路径的系统识别其实没接牢——麦克风音量回调被无视、状态点按秒数假跳、每次回调都整盘重建闪烁；总是先试离线，无离线包的机器首试就网络类失败，又复用已出错的旧识别器重试不起作用；App 主界面已打开时点语音跳来申请麦克风会被静默丢掉；目标 SDK 35 下清单缺识别服务可见性声明，部分机器根本看不到系统识别服务。本版每次点语音从零创建识别器：设备有端上识别才走端上真离线、没有就走系统在线；端上网络类失败销毁后改用在线识别器从零再试一次；音量条按系统 RMS 真电平更新、回调不再整盘重建；补识别服务 `<queries>` 可见性与主界面已打开时的麦克风申请承接；无服务/无权限/取消/失败都如实提示不假装成功，结果仍走原上屏口径、不破坏组字与长句尾巴；面板点「完成」停录取最终结果，点标题栏返回等于取消并关麦（旧写法只换界面、麦克风还在录）。
@@ -230,6 +236,12 @@ ShuxieInput-method./
 - 单字候选全量审计（真机反馈「整为啥没有单独的字」「很多都是有词组没有单独的字」）：根因是多音节主路径（全键多音节、九键主路径）没有首音节单字全量保底，只有隔断/锁定/单音节路径有，分段单字只取前 8~10 名再与整句/补全一起挤 60 条上限，常用字会被截出展开候选（全量审计：427 个有单字的音节、50357 个单字，旧口径每音节只保底 10 名时至少漏 46346 字）。现全键多音节按切分首音节、九键多音节按全部前缀音节码补齐单字（词频序、去重），兜底路径同口径；点选单字只消耗对应音节码长，后面的拼音/数字尾巴原样保留。审计脚本 tools/audit_singles.py 可复现计数，SinglesExpandTest 用真实词库逐音节回归（含 zhengli/zhengshang 的「整」）。
 - 长按删除清空（真机反馈「长按删除键一键删除」）：删除键图标上方加小字「长按清空」（与空格键「长按语音」同一小字位），短按/连按退格原行为不变；长按一次清空当前组字全部（音节/锁定段/分隔/双拼原码/韩文态一并清掉），绝不删已上屏正文，无组字时只给反馈不假装清除。九键/全键系（双拼/五笔/外文全键同路径）/笔画/数字页/符号页/手写底行删除键统一带小提示与长按动作（手写键盘长按先清笔迹、无笔迹再清组字）；旧「按住连删」随之移除。
 - 说明：本地测试构建，未经真机验证（底部书签外观与六页可达性、展开手感、打字灵敏度与快速连打、新符号显示、单字在展开网格的可达与点选尾巴、长按删除清空手感均待真机复测）。
+
+### [0.1.3.6] — 2027-01-02
+
+- Crash-on-open fix (device feedback "it crashed" / "it crashes as soon as I open it"): MainActivity.buildUi() added the bottom bookmark container to its parent twice in a row. Adding a child that already has a parent throws IllegalStateException, so the very first buildUi() in onCreate crashed deterministically — tap the App icon, instant crash, never reaching the six pages. The duplicate line is removed (one addView remains) and a regression scan now fails on any consecutive duplicate addView in the two large UI files. The other startup path checked in the same pass — opening the keyboard window — showed no deterministic fault: the IME does not pre-create the speech recognizer on open (it is created fresh, failure-caught, only when voice is tapped), and game-host detection falls back to non-game on package-lookup failure; both left unchanged. The trigger is confirmed ("as soon as I open it"); the evidence is the duplicated addView itself, not an invented stack trace.
+- Launcher icon path cleanup: the new icon's space-bar pill used zero-length vertical segments (v0/v-0); foreground and monochrome now use clean side arcs, avoiding inconsistent handling of degenerate segments by some system vector parsers. The 3x3 keycap layout is unchanged.
+- Local build/tests only — not device verified (whether the App now opens normally, all six pages, voice, game mini keyboard, new icon, keyboard first window all await real-device retest).
 
 ### [0.1.3.5] — 2027-01-02
 

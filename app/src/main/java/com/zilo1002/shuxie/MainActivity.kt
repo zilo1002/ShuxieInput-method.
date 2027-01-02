@@ -1554,7 +1554,6 @@ class MainActivity : Activity() {
         tabButtons = tabLabelViews
         tabContainers = tabViews
         outer.addView(tabContainer)
-        outer.addView(tabContainer)
         showTab()
         setContentView(outer)
     }
