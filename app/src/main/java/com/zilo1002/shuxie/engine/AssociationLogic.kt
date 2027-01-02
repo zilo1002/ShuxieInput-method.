@@ -23,6 +23,9 @@ object AssociationLogic {
      */
     fun nextWords(prefix: String, wordsInFreqOrder: List<String>, limit: Int = 12): List<String> {
         if (prefix.isEmpty() || limit <= 0) return emptyList()
+        // 数字串前缀（如九键未就绪窗口期误传的码）绝不生成联想内容：
+        // 联想只能从真上屏的中文词接续，启动窗口期与无组字态都不冒数字。
+        if (prefix.any { it.isDigit() }) return emptyList()
         val seen = HashSet<String>()
         val out = ArrayList<String>()
         for (word in wordsInFreqOrder) {

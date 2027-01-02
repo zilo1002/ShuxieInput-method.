@@ -11,6 +11,9 @@ package com.zilo1002.shuxie.ime
  * onStart 在毫秒级内就到、会话号已变，判定为不收，不误关、也不碰组字尾巴
  * （收与不收都走既有 commitComposingRaw 路径，本对象只管收不收）。
  * 回到文本框时系统照常 onStartInput 重新显示，与本判定无关。
+ * 0.1.3.8：服务层从 onFinishInputView/onFinishInput/onUnbindInput/
+ * onWindowHidden 四个信号统一排队（同一凭据、重复排队只换任务不叠加）；
+ * 重复 onFinish 返回同一凭据，延时内没有新 onStart 才收。
  */
 object FinishHideDecider {
     const val HIDE_DELAY_MS: Long = 450L
@@ -34,12 +37,16 @@ object FinishHideDecider {
 }
 
 /**
- * 旋屏/切换屏幕时的收键盘判定（纯逻辑）：屏幕方向真的变了（竖<->横）才收。
+ * 旋屏方向变化判定（纯逻辑）：屏幕方向真的变了（竖<->横）才算一次切换。
  * 0 = Configuration.ORIENTATION_UNDEFINED（方向未定），不误判。
- * 切 App 走 [FinishHideDecider]（输入结束延时判定），旋屏走这里——
- * 两条路径分开，真机反馈「切换屏幕时自动关闭输入法键盘」。
+ *
+ * 注意（0.1.3.8 纠正口径）：方向变化只触发布局适配（按新方向尺寸重建），
+ * 绝不收键盘。0.1.3.7 曾按「切换屏幕时自动关闭输入法键盘」的字面把这条
+ * 做成收键盘，真机反馈该句指的是切应用、且真正的故障是切应用时键盘
+ * 反而没自动关——已撤销。切 App 自动关走 [FinishHideDecider]
+ * （输入结束延时判定），旋屏走这里，两条路径分开。
  */
 object ScreenSwitchDecider {
-    fun shouldHide(oldOrientation: Int, newOrientation: Int): Boolean =
+    fun orientationChanged(oldOrientation: Int, newOrientation: Int): Boolean =
         oldOrientation != 0 && newOrientation != 0 && oldOrientation != newOrientation
 }

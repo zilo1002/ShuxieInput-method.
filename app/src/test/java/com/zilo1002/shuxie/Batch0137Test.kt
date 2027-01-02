@@ -128,22 +128,25 @@ class Batch0137Test {
     @Test
     fun screenSwitchDeciderOrientationChangeOnly() {
         // 方向常量：竖=1 横=2（Configuration.ORIENTATION_*）
-        assertTrue(ScreenSwitchDecider.shouldHide(1, 2))
-        assertTrue(ScreenSwitchDecider.shouldHide(2, 1))
-        assertFalse(ScreenSwitchDecider.shouldHide(1, 1))
-        assertFalse(ScreenSwitchDecider.shouldHide(2, 2))
-        // 未定（0）不误判：首次记录方向、未知方向都不收
-        assertFalse(ScreenSwitchDecider.shouldHide(0, 1))
-        assertFalse(ScreenSwitchDecider.shouldHide(1, 0))
-        assertFalse(ScreenSwitchDecider.shouldHide(0, 0))
+        // 0.1.3.8 纠正口径：方向变只触发布局适配，绝不再叫 shouldHide 收键盘
+        assertTrue(ScreenSwitchDecider.orientationChanged(1, 2))
+        assertTrue(ScreenSwitchDecider.orientationChanged(2, 1))
+        assertFalse(ScreenSwitchDecider.orientationChanged(1, 1))
+        assertFalse(ScreenSwitchDecider.orientationChanged(2, 2))
+        // 未定（0）不误判：首次记录方向、未知方向都当作没变
+        assertFalse(ScreenSwitchDecider.orientationChanged(0, 1))
+        assertFalse(ScreenSwitchDecider.orientationChanged(1, 0))
+        assertFalse(ScreenSwitchDecider.orientationChanged(0, 0))
     }
 
     @Test
     fun screenSwitchWiredInServiceAndManifest() {
         val src = svc()
         assertTrue(src.contains("override fun onConfigurationChanged"))
-        assertTrue(src.contains("ScreenSwitchDecider.shouldHide(lastOrientation, o)"))
-        assertTrue(src.contains("requestHideSelf(0)"))
+        // 0.1.3.8：旋屏只做布局适配（orientationChanged -> rebuildAll），
+        // 不走收键盘；收键盘只在 scheduleFinishHide 的输入结束路径里
+        assertTrue(src.contains("ScreenSwitchDecider.orientationChanged(lastOrientation, o)"))
+        assertFalse(src.contains("ScreenSwitchDecider.shouldHide"))
         // 切 App 路径仍在：输入结束延时判定收键盘（FinishHideDecider）
         assertTrue(src.contains("finishHideSession.shouldHide(token)"))
         // 清单声明接管配置变化，onConfigurationChanged 才能可靠到达
@@ -183,9 +186,10 @@ class Batch0137Test {
         val tabsRegion = src.substring(tabsAt, src.indexOf("area.addView(tabsScroll", tabsAt))
         assertFalse(tabsRegion.contains("scrollTo"))
         assertFalse(src.contains("tabScrollTargetPx"))
-        // 点分类的处理只切当前分类索引（+类内页归零）并重建下方内容：
+        // 点分类走就地刷新（0.1.3.8）：只切分类索引（+类内页归零），
+        // 高亮与下方网格就地刷新，页签条本体不重建、不滚位
         assertTrue(src.contains(
-            "setOnClickListener { feedback(); symbolCategory = index; symbolPageIndex = 0; rebuildKeyboard() }"
+            "setOnClickListener { feedback(); selectSymbolCategory(index) }"
         ))
         // 页签区不碰宿主：无上屏/组字更新调用（组字与文字光标不因点分类移动；
         // 真正点符号在下方网格走 onPunctuation 既有上屏规则，不在此区）

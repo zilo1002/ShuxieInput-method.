@@ -129,7 +129,8 @@ class ShuxieImeService : InputMethodService() {
     // 切 App 自动收键盘：输入结束记会话、延时后判定（FinishHideDecider）
     private val finishHideSession = FinishHideDecider.Session()
     private var pendingHideRunnable: Runnable? = null
-    // 上次已知屏幕方向（0=未定）：旋屏时与新方向比对，变了就收键盘
+    // 上次已知屏幕方向（0=未定）：旋屏时与新方向比对，变了只重建布局适配，
+    // 键盘保持打开（0.1.3.7 按错误口径加的旋屏收键盘已撤销）
     private var lastOrientation: Int = 0
     // 三键导航安全区：系统导航 inset 大于手势细条时补到根底部，手势导航不加高
     private var navBottomInsetPx: Int = 0
@@ -165,6 +166,14 @@ class ShuxieImeService : InputMethodService() {
     private var symbolsPage = false
     private var symbolCategory = 0
     private var symbolPageIndex = 0
+    // 符号页签条/网格的活视图引用：点分类只就地刷新高亮与网格内容，
+    // 页签条本体（HorizontalScrollView）不重建、滚动位置一点不动
+    private var symbolTabViews: List<TextView> = emptyList()
+    private var symbolGridView: LinearLayout? = null
+    private var symbolGridScrollView: ScrollView? = null
+    // 页签条横滑位置（px）：整页重建路径（进符号页/旋屏）按此恢复，
+    // 不回最前闪一下；点分类的就地刷新路径本来就不碰滚动位置
+    private var symbolTabsScrollX: Int = 0
     private var numericMode = false
     private var numericPage = false
     private var sensitiveField = false
@@ -172,6 +181,8 @@ class ShuxieImeService : InputMethodService() {
     private var currentPackage: String? = null
     private var panel: Panel = Panel.NONE
     private var emojiCategory: String = "笑脸"
+    // 表情页签条横滑位置（px）：点分类整页重建后按此恢复到原位，不跳回最前
+    private var emojiTabsScrollX: Int = 0
     private var clipCategory: String = "全部"
     // 快捷翻译细条模式状态（0.1.3.0 按视频重做）：源文只进细条输入框，
     // 译文以组字形式实时显示在宿主输入框；切换语言对/键盘/语言不丢源文
@@ -316,12 +327,47 @@ class ShuxieImeService : InputMethodService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val o = newConfig.orientation
-        // 切换屏幕（旋屏方向变化）：键盘窗口自动关闭，不等宿主自觉。
-        // 组字草稿由随之而来的 onWindowHidden 走既有提交口径收尾。
-        if (ScreenSwitchDecider.shouldHide(lastOrientation, o)) {
-            try { requestHideSelf(0) } catch (_: Exception) {}
+        // 旋屏/切屏：键盘保持打开，不 hideSelf、不关窗。清单 configChanges
+        // 声明接管后输入视图不销毁，组字草稿/锁定段/光标/当前页（面板）都在
+        // 字段里原样保留；方向真变了只按新方向真实尺寸整盘重建适配
+        // （横屏钳高、键位按新宽高重算）。切到别的 App 自动收键盘走输入结束
+        // 路径（scheduleFinishHide），与旋屏这条分开、互不冲。
+        if (ScreenSwitchDecider.orientationChanged(lastOrientation, o) && root != null) {
+            handler.post { if (root != null) rebuildAll() }
         }
         if (o != 0) lastOrientation = o
+    }
+
+    /**
+     * 切 App 自动收键盘的统一排队（0.1.3.8 真机：「切换应用并没有自动关闭」）。
+     * 旧写法只挂在 onFinishInput、且排在组字提交之后，任一环节没走就排不上。
+     * 现在输入结束的一组生命周期信号都先调这里排同一凭据：
+     * onFinishInputView（最先到）/ onFinishInput / onUnbindInput / onWindowHidden
+     * 先到者排上，后到者只是重排同一凭据（removeCallbacks 旧任务），不重复收。
+     * 延时到时凭据仍有效（没有新输入框开始）才 requestHideSelf；同 App 内换框时
+     * 新框 onStartInput 已递增会话号并撤任务，不误关；切回文本框系统照常打开，
+     * onStartInput 再把候选栏刷干净。
+     */
+    private fun scheduleFinishHide() {
+        val token = finishHideSession.onFinish()
+        pendingHideRunnable?.let { handler.removeCallbacks(it) }
+        val hideTask = Runnable {
+            if (finishHideSession.shouldHide(token)) {
+                try { requestHideSelf(0) } catch (_: Exception) {}
+            }
+        }
+        pendingHideRunnable = hideTask
+        handler.postDelayed(hideTask, FinishHideDecider.HIDE_DELAY_MS)
+    }
+
+    override fun onFinishInputView(finishingInputView: Boolean) {
+        scheduleFinishHide()
+        super.onFinishInputView(finishingInputView)
+    }
+
+    override fun onUnbindInput() {
+        scheduleFinishHide()
+        super.onUnbindInput()
     }
 
     override fun onWindowShown() {
@@ -395,10 +441,18 @@ class ShuxieImeService : InputMethodService() {
         if (sig != lastSkinSignature) {
             lastSkinSignature = sig
             if (root != null) rebuildAll()
+        } else if (root != null) {
+            // 签名没变不动整盘，但候选栏必须重绘：clearComposing 只清字段，
+            // 上一输入会话留在栏上的联想/候选 chips 不刷会带进新输入框
+            // （联想已随 clearComposing 清空，这里不重绘就还挂在栏上）。
+            rebuildCandidates()
         }
     }
 
     override fun onFinishInput() {
+        // 先排收键盘再做组字提交等收尾（旧写法排在提交之后，提交路径异常/
+        // 宿主不回调时收键盘永远排不上——真机切 App 没自动关的嫌疑路径）。
+        scheduleFinishHide()
         dismissKeyBubble()
         if (voiceListening || panel == Panel.VOICE) invalidateVoice()
         teardownTranslateSession(finishPreview = true)
@@ -406,22 +460,13 @@ class ShuxieImeService : InputMethodService() {
         bgVideoView?.pause()
         // 失焦：未上屏草稿提交，避免丢字
         commitComposingRaw()
-        // 切 App（回桌面/最近任务/别的 App）键盘自动收起：输入结束后延时判定，
-        // 期间有新输入框开始（同 App 内换输入框）就取消——不误关、组字尾巴
-        // 走既有 commitComposingRaw 提交口径不受影响；回文本框系统照常重开
-        val token = finishHideSession.onFinish()
-        pendingHideRunnable?.let { handler.removeCallbacks(it) }
-        val hideTask = Runnable {
-            if (finishHideSession.shouldHide(token)) {
-                try { requestHideSelf(0) } catch (_: Exception) {}
-            }
-        }
-        pendingHideRunnable = hideTask
-        handler.postDelayed(hideTask, FinishHideDecider.HIDE_DELAY_MS)
         super.onFinishInput()
     }
 
     override fun onWindowHidden() {
+        // 窗口被隐本身就是「输入结束/切走」信号：兜底排收键盘；延时内有新
+        // onStartInput 会撤任务+换凭据，不会误关刚重新打开的键盘。
+        scheduleFinishHide()
         dismissKeyBubble()
         teardownTranslateSession(finishPreview = true)
         cancelSlideOptions()
@@ -1726,6 +1771,10 @@ class ShuxieImeService : InputMethodService() {
     private fun updateComposing() {
         // 先算候选再定组字显示：九键组字要显示首选候选的拼音，依赖最新候选。
         candidates = computeCandidates()
+        // 一开始打新组字立刻清掉上一轮联想：旧写法只有 refreshCandidates
+        // 清、多数按键路径走这里不清，联想残留躲在非空组字后面，组字被删空
+        // 时又复活顶出来（真机「点清空关不掉联想」的根之一）。
+        if (composing.isNotEmpty()) associationWords = emptyList()
         val text = displayComposing()
         // 快捷翻译细条模式：宿主组字区留给译文预览，拼音只在候选栏内部显示，
         // 不再把组字送进宿主（视频：主键盘照常组字选词，宿主里只有译文在变）
@@ -1790,6 +1839,9 @@ class ShuxieImeService : InputMethodService() {
         nineSeparators = emptySet()
         hangulState = Hangul.State()
         candidates = emptyList()
+        // 原样上屏后联想依据已变：先清残留（选词路径上屏后按新词重新
+        // 生成，见 pickCandidate/setAssociations），不带旧联想进下一次空组字
+        associationWords = emptyList()
         if (translateMode) {
             // 细条模式：组字原样进源文框并触发重译，宿主里的译文预览不动
             if (text.isNotEmpty()) appendToTranslateSource(maybeTraditional(text))
@@ -1977,6 +2029,9 @@ class ShuxieImeService : InputMethodService() {
 
     private fun onDelete() {
         feedback()
+        // 单击退格改的是组字/已上屏文字，联想依据随之失效：入口先清掉，
+        // 各分支删空组字时旧联想不会复活（非空分支 updateComposing 里再清）。
+        associationWords = emptyList()
         when {
             // 双拼退格退原始码再重解码，不直接截全拼（会与码错位）
             settings.lang == Lang.ZH && settings.keyboardMode == KeyboardMode.SHUANGPIN &&
@@ -2035,6 +2090,9 @@ class ShuxieImeService : InputMethodService() {
                 } else {
                     conn?.deleteSurroundingText(1, 0)
                 }
+                // 状态清了也必须立刻重绘候选栏：旧写法只清字段不重绘，
+                // 屏上旧联想 chips 还挂着，看着像「点了清空没关掉联想」。
+                rebuildCandidates()
             }
         }
     }
@@ -2081,11 +2139,19 @@ class ShuxieImeService : InputMethodService() {
             if (plan.clearTranslateSource) clearTranslateSource()
             return
         }
+        // 联想只在组字为空时显示：点长按清空时往往正处在「无组字、联想在屏」
+        // 状态，旧写法 hasComp=false 就整段跳过，联想一点没清、栏也不刷
+        // （0.1.3.7 真机仍关不掉的根因）。现在不管有没有组字先断联想依据，
+        // 宿主文字清理照旧走正规接口、口径不变。
+        associationWords = emptyList()
         if (hasComp) {
             clearComposingState()
             updateComposing()
         }
-        val conn = ic() ?: return
+        val conn = ic() ?: run {
+            rebuildCandidates()
+            return
+        }
         try {
             val selectedLen = try {
                 conn.getSelectedText(0)?.length ?: 0
@@ -2117,6 +2183,8 @@ class ShuxieImeService : InputMethodService() {
         } catch (_: Exception) {
             // 宿主拒绝/无响应：只放弃这次输入框清理（组字已清完），不崩键盘
         }
+        // 清理后重绘候选栏：已清的联想状态立刻落到屏上，不让旧 chips 挂着
+        rebuildCandidates()
     }
 
     private fun onShuangpinChar(ch: Char) {
@@ -2755,6 +2823,9 @@ class ShuxieImeService : InputMethodService() {
         nineLeftColumn = null
         nineOneKey = null
         fullShiftKey = null
+        symbolTabViews = emptyList()
+        symbolGridView = null
+        symbolGridScrollView = null
         area.removeAllViews()
         voiceStatusView = null
         voicePartialView = null
@@ -3088,6 +3159,8 @@ class ShuxieImeService : InputMethodService() {
             feedback()
             composing = ""
             candidates = emptyList()
+            // 重输即清空键：联想一并清掉，删空后不许旧联想复活
+            associationWords = emptyList()
             updateComposing()
         })
         columnKey(col4, Key("↵", func = true, desc = "回车") { onEnter() }, rows = 2)
@@ -3180,6 +3253,10 @@ class ShuxieImeService : InputMethodService() {
                 feedback()
                 pad.clearStrokes()
                 stripRow.removeAllViews()
+                // 清空键同口径：联想清掉并立刻重绘候选栏（旧写法只清笔迹，
+                // 屏上联想词不动——真机点清空关不掉联想的另一路）
+                associationWords = emptyList()
+                rebuildCandidates()
             },
             // 有没选的笔迹时 ⌫ 先清笔迹（不误删宿主文字）；清完再退格走宿主删除
             Key("⌫", weight = 2f, func = true,
@@ -3482,6 +3559,8 @@ class ShuxieImeService : InputMethodService() {
                 lockedSyllables = emptyList()
                 nineSeparators = emptySet()
                 candidates = emptyList()
+                // 重输（清空键）同口径清联想：删空后不许旧联想复活
+                associationWords = emptyList()
                 updateComposing()
             })
         columnKey(col4, Key("↵", func = true, desc = "回车") { onEnter() }, rows = 2)
@@ -3753,15 +3832,21 @@ class ShuxieImeService : InputMethodService() {
         val s = skin()
         // 分类多于六类后页签横滑：每签至少 52dp 不缩水，页签行仍是一行高，
         // 符号页总高不变（高度锁定口径不变）。
-        val tabsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val tabsScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            // 滚动位置随时记下：整页重建（进符号页/旋屏）后按此恢复，
+            // 页签条不跳回最前；程序恢复滚动时也会走这里写回同一值，无害。
+            setOnScrollChangeListener { _, scrollX, _, _, _ -> symbolTabsScrollX = scrollX }
+        }
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val tabViews = mutableListOf<TextView>()
         val tabWidthPx = maxOf(
             dp(52f),
             resources.displayMetrics.widthPixels / Symbols.CATEGORIES.size
         )
         Symbols.CATEGORIES.forEachIndexed { index, cat ->
             val selected = index == symbolCategory
-            tabs.addView(TextView(this).apply {
+            val tabView = TextView(this).apply {
                 text = cat.name
                 textSize = fitTextSp(Design.TEXT_TAB * settings.fontScale, 36f)
                 applyFont(medium = selected)
@@ -3774,38 +3859,41 @@ class ShuxieImeService : InputMethodService() {
                 }
                 isClickable = true
                 contentDescription = "符号分类 ${cat.name}"
-                setOnClickListener { feedback(); symbolCategory = index; symbolPageIndex = 0; rebuildKeyboard() }
-            }, LinearLayout.LayoutParams(tabWidthPx, dp(36f)).apply {
+                // 点分类只就地刷新（高亮+下方网格），页签条不重建不滚动：
+                // 旧写法整页 rebuildKeyboard 把新页签条滚动位置归零，靠后的
+                // 分类点完被顶回最前、前面的分类闪一下（0.1.3.7 真机仍复现）
+                setOnClickListener { feedback(); selectSymbolCategory(index) }
+            }
+            tabViews += tabView
+            tabs.addView(tabView, LinearLayout.LayoutParams(tabWidthPx, dp(36f)).apply {
                 setMargins(dp(2f), dp(2f), dp(2f), dp(2f))
             })
         }
+        symbolTabViews = tabViews
         tabsScroll.addView(tabs)
         area.addView(tabsScroll, matchWrap())
+        // 整页重建路径把新页签条恢复到离开前的横滑位置（不是滚向选中项）：
+        // 立刻 set 在布局前定住 + post 在布局钳制后复核同值，都只恢复原位。
+        if (symbolTabsScrollX > 0) {
+            tabsScroll.scrollX = symbolTabsScrollX
+            tabsScroll.post { tabsScroll.scrollTo(symbolTabsScrollX, 0) }
+        }
         // 页签条不滚动（0.1.3.7 真机反馈「就是在哪里点的就在哪不用动光标」）：
         // 点中哪个分类就停在哪个位置，不把选中项移到最前、页签条与选中指示
         // 不跳位，只切换下方分类内容；点分类不碰宿主组字/文字光标。
-        val cat = Symbols.CATEGORIES[symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)]
         // 整类 40 个符号一次铺进可滚动网格（不再分页条）：滚动区高度按
         // 「九键总高 - 页签 - 底行」算，符号页总高与九键相同、切换不跳高
         //（实机反馈）。符号多于一屏时上下滑看全。
         val gridScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         gridScroll.addView(grid)
+        symbolGridView = grid
+        symbolGridScrollView = gridScroll
         area.addView(gridScroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(KeyboardGeometry.symbolGridHeightDp(settings.keyHeightScale))
         ))
-        cat.symbols.chunked(Symbols.COLUMNS).forEach { rowStr ->
-            val keys = rowStr.map { ch ->
-                Key(
-                ch.toString(),
-                longPress = Symbols.LONG_PRESS[ch] ?: emptyList(),
-                desc = "符号 $ch"
-                ) { onPunctuation(ch.toString()) }
-            }.toMutableList()
-            while (keys.size < Symbols.COLUMNS) keys += Key("", func = true) {}
-            addRow(grid, keys)
-        }
+        fillSymbolGrid(grid)
         addRow(area, listOf(
         Key("返回", weight = Symbols.BOTTOM_WEIGHTS[0], func = true,
             desc = if (numericMode || numericPage) "返回数字键盘" else "返回字母键盘") {
@@ -3820,6 +3908,52 @@ class ShuxieImeService : InputMethodService() {
             longAction = { onDeleteLongPressClear() }) { onDelete() },
         Key("↵", weight = Symbols.BOTTOM_WEIGHTS[3], func = true, desc = "回车") { onEnter() }
         ))
+    }
+
+    /** 按当前分类把符号网格填满（进符号页整建、点分类就地刷新共用同一填充）。 */
+    private fun fillSymbolGrid(grid: LinearLayout) {
+        val cat = Symbols.CATEGORIES[symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)]
+        cat.symbols.chunked(Symbols.COLUMNS).forEach { rowStr ->
+            val keys = rowStr.map { ch ->
+                Key(
+                    ch.toString(),
+                    longPress = Symbols.LONG_PRESS[ch] ?: emptyList(),
+                    desc = "符号 $ch"
+                ) { onPunctuation(ch.toString()) }
+            }.toMutableList()
+            while (keys.size < Symbols.COLUMNS) keys += Key("", func = true) {}
+            addRow(grid, keys)
+        }
+    }
+
+    /**
+     * 点符号分类：只就地刷新页签高亮 + 下方网格内容，页签条本体与它的
+     * 滚动位置一点不动（靠后的分类点完还停在原处，前面的分类不被顶开、
+     * 不闪），也不碰宿主组字/文字光标。只有活引用失效（网格还没登记）
+     * 才回落整页重建兜底。
+     */
+    private fun selectSymbolCategory(index: Int) {
+        symbolCategory = index
+        symbolPageIndex = 0
+        val grid = symbolGridView
+        if (grid == null) {
+            rebuildKeyboard()
+            return
+        }
+        val s = skin()
+        symbolTabViews.forEachIndexed { i, tv ->
+            val selected = i == index
+            tv.setTextColor(if (selected) s.accent else Design.textSecondary(s))
+            tv.background = GradientDrawable().apply {
+                cornerRadius = dp(Design.RADIUS_PILL).toFloat()
+                setColor(if (selected) Design.accentSoft(s) else s.bg)
+            }
+            tv.applyFont(medium = selected)
+        }
+        grid.removeAllViews()
+        fillSymbolGrid(grid)
+        // 新分类内容从顶部看起；这只是下方内容区的纵滚归零，与页签条横滚无关
+        symbolGridScrollView?.scrollTo(0, 0)
     }
 
     // ---------------- 面板 ----------------
@@ -4726,6 +4860,7 @@ class ShuxieImeService : InputMethodService() {
         // 分类标签行：横滑切换，当前分类强调色高亮
         val tabScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            setOnScrollChangeListener { _, scrollX, _, _, _ -> emojiTabsScrollX = scrollX }
         }
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (cat in categories) {
@@ -4756,6 +4891,11 @@ class ShuxieImeService : InputMethodService() {
         }
         tabScroll.addView(tabRow)
         area.addView(tabScroll, matchWrap())
+        // 重建后的新页签条恢复到点选前的横滑位置（只恢复原位、不滚向选中项）
+        if (emojiTabsScrollX > 0) {
+            tabScroll.scrollX = emojiTabsScrollX
+            tabScroll.post { tabScroll.scrollTo(emojiTabsScrollX, 0) }
+        }
         val current = categories.first { it.label == emojiCategory }
         val items = current.items.map { emoji ->
             emoji to {
