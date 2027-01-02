@@ -1,0 +1,17 @@
+# jin_lexicon.simp —— 爬虫词库（简体），由 lexicon_suite.py 的 export_rime_dictionaries 逻辑生成
+#（dict_name=jin_lexicon，script_mode=both 时简体文件的真实输出名即本名）。
+# 当前三条是爬虫.zip 里唯一的现成词条：polyphone_overrides.json 的简体条目
+#（桂枝汤 / 长恨歌 / 阿胶；長恨歌为繁体同词不另计），权重 9000/6000/6000 为手工种子权重，
+#不是爬取词频——zip 里没有爬取产出的数据文件。真正跑爬虫后用 run_pipeline 重新生成本文件
+#（同时产 jin_lexicon.trad.dict.yaml、merged_lexicon.csv、lexicon_state.json），再用
+#tools/import_crawler_lexicon.py 转进舒写原生词库。
+# Rime dictionary (simplified)
+---
+name: jin_lexicon.simp
+version: "2027.01"
+sort: by_weight
+use_preset_vocabulary: false
+...
+长恨歌	chang hen ge	9000
+桂枝汤	gui zhi tang	6000
+阿胶	e jiao	6000

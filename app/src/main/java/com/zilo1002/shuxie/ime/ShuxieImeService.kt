@@ -498,7 +498,12 @@ class ShuxieImeService : InputMethodService() {
                 }
             }
         }
-        val frame = FrameLayout(this).apply {
+        // 根布局必须用 SkinBackgroundFrame：背景子视图旧写法是 MATCH_PARENT 挂普通
+        // FrameLayout，IME 按 wrap-content 量窗口时父容器会按屏幕上限量背景，
+        // 图片固有高度把窗口撑满屏、键盘内容顶在顶部，背景在键盘下方溢出到宿主界面
+        // （0.1.2.6 真机截图）。SkinBackgroundFrame 先量本体、背景只取本体尺寸并裁剪。
+        val frame = SkinBackgroundFrame(this).apply {
+            contentView = outer
             setBackgroundColor(skin().bg)
             addView(bgImageView, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT

@@ -9,6 +9,7 @@
 | `app/src/main/assets/cedict.tsv` | 拼音补正与扩充词条（拼音/词/词频） | 派生自 [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict)（MDBG 发布，125714 条，社区维护的汉英词典，拼音含儿化） | CC BY-SA 4.0（本文件为派生数据，遵循相同方式共享；署名：CC-CEDICT / MDBG 与贡献者） |
 | `app/src/main/assets/syllables.txt` | 合法拼音音节表 | 同上 pinyin-data 读音去重 | MIT |
 | `app/src/main/assets/boost.tsv` | 人名/口语/专业词/多音常用字加权 | 本项目手工整理 | Apache-2.0 |
+| `app/src/main/assets/boost.tsv`（末尾三条） | 爬虫词库种子词条：桂枝汤/长恨歌/阿胶（正确读音加权） | 爬虫脚本 lexicon_suite.py 的种子条目（polyphone_overrides.json），经 `tools/import_crawler_lexicon.py` 转换；完整爬虫产出（jin_lexicon.simp.dict.yaml / merged_lexicon.csv / lexicon_state.json）用同一脚本批量导入，不引入 rime-ice 词表 | 本项目手工整理，Apache-2.0（种子词条本身）|
 | `app/src/main/assets/words-en.tsv`、`words-de.tsv` | 英文/德文联想词表（前 8000） | [FrequencyWords](https://github.com/hermitdave/FrequencyWords) 2018 词频 | CC BY-SA 4.0（数据文件本身遵循该许可，署名见此表） |
 | `app/src/main/assets/s2t.txt` | 简体→繁体字级映射 | [OpenCC](https://github.com/BYVoid/OpenCC) STCharacters | Apache-2.0 |
 | 表情数据（代码内 `EmojiData.kt`） | 表情/颜文字 | Unicode 表情字符本身（系统字体渲染）+ 本项目整理分类 | Apache-2.0（字符本身无图片授权问题） |
@@ -59,3 +60,5 @@ Apache-2.0 开源仓库属于侵权，因此不接入。
   遵循 Arphic Public License。笔画序为按中位线几何自动分类的五类笔画
   （横竖撇捺折），个别笔画可能判错，由查询端频率加权模糊排序与通配位
   兜底（0.1.2.4 起）；手写模板只含词库频率最高的约 1500 个单字。
+
+- **Rime 主词典 `rime/my_keyboard.dict.yaml`**：只给 Rime 用户的接线文件（import_tables 引 cn_dicts/8105、cn_dicts/base、jin_lexicon.simp），不含词条数据。cn_dicts 须自备自 rime-ice，属 GPL，**不捆进本仓库**；`rime/jin_lexicon.simp.dict.yaml` 是爬虫产出的种子三条，格式与 lexicon_suite 的 export_rime_dictionaries 一致。

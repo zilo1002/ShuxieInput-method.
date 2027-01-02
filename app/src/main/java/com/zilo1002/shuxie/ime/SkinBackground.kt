@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
+import android.view.View
+import android.widget.FrameLayout
 import java.io.File
 import java.io.FileOutputStream
 
@@ -187,6 +189,23 @@ object SkinBgStore {
         return dest to range
     }
 
+
+    /**
+     * 背景媒体层的目标尺寸（纯逻辑，可单元测试）：背景只能取「键盘内容测到的尺寸」，
+     * 规格为 EXACTLY 时取规格尺寸（窗口被系统定死时跟系统走），AT_MOST 时取
+     * 内容尺寸与规格上限的较小者，UNSPECIFIED 时取内容尺寸。
+     * 这是背景溢出的根因修复点：旧实现背景视图用 MATCH_PARENT 挂在 FrameLayout 里，
+     * 父容器按 wrap-content 测量时，MATCH_PARENT 子视图会按屏幕上限来测，
+     * 图片位图固有高度（采样后最长边 1440）把 IME 窗口撑到满屏高，
+     * 键盘内容顶在窗口顶部，背景在键盘下方露满宿主界面。现背景尺寸只由内容决定。
+     */
+    fun bgMeasuredSize(contentSize: Int, specSize: Int, exact: Boolean, atMost: Boolean): Int =
+        when {
+            exact -> specSize
+            atMost -> minOf(contentSize, specSize)
+            else -> contentSize
+        }
+
     /** 按屏幕上限采样解码，避免大图把键盘界面撑爆内存。 */
     fun decodeSampled(file: File, maxDim: Int = 1440): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -206,6 +225,71 @@ object SkinBgStore {
             BitmapFactory.decodeFile(file.absolutePath, opts)
         } catch (_: Exception) {
             null
+        }
+    }
+}
+
+
+/**
+ * 皮肤背景根布局：先量键盘本体（contentView，按内容包高），
+ * 背景子视图（图片 ImageView / 视频 LoopSegmentView）一律按本体测到的尺寸
+ * EXACTLY 量、贴左上角布局，并开 clipChildren 裁到本根布局bounds 内。
+ * 根布局自身按内容包高返回给 IME 窗口，窗口高度不随背景媒体尺寸膨胀，
+ * 背景不超出键盘底边、不盖键盘外的宿主界面；键盘调高（本体 padding 变化）
+ * 触发重新测量后背景同步到新高度。背景子视图的 LayoutParams 写 MATCH_PARENT
+ * 只是占位（旧实现的写法），实际尺寸由 [onMeasure] 强制为本体尺寸，不再按它量。
+ */
+class SkinBackgroundFrame(context: Context) : FrameLayout(context) {
+
+    /** 键盘本体（决定根布局尺寸的那个子视图）。 */
+    var contentView: View? = null
+
+    init {
+        clipChildren = true
+        clipToPadding = false
+    }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val content = contentView
+        if (content == null) {
+            super.onMeasure(widthSpec, heightSpec)
+            return
+        }
+        // 先量本体：本体的 LayoutParams 是 MATCH_PARENT，measureChild 在
+        // AT_MOST 规格下按其内容期望尺寸测量（LinearLayout 包住列高），正常包高。
+        measureChild(content, widthSpec, heightSpec)
+        val padW = paddingLeft + paddingRight
+        val padH = paddingTop + paddingBottom
+        fun resolve(contentSize: Int, spec: Int): Int {
+            val mode = MeasureSpec.getMode(spec)
+            return SkinBgStore.bgMeasuredSize(
+                contentSize, MeasureSpec.getSize(spec),
+                mode == MeasureSpec.EXACTLY, mode == MeasureSpec.AT_MOST
+            )
+        }
+        val w = resolve(content.measuredWidth + padW, widthSpec)
+        val h = resolve(content.measuredHeight + padH, heightSpec)
+        setMeasuredDimension(w, h)
+        // 背景子视图：无条件量成本体尺寸（与可见性无关，GONE 的量了也不画）
+        val bw = maxOf(0, w - padW)
+        val bh = maxOf(0, h - padH)
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child !== content) {
+                child.measure(
+                    MeasureSpec.makeMeasureSpec(bw, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(bh, MeasureSpec.EXACTLY)
+                )
+            }
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val left0 = paddingLeft
+        val top0 = paddingTop
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            child.layout(left0, top0, left0 + child.measuredWidth, top0 + child.measuredHeight)
         }
     }
 }

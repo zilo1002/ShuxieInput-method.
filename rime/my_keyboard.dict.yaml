@@ -1,0 +1,18 @@
+# my_keyboard —— 把自备基础词库与爬虫词库接起来的 Rime 主词典。
+# 放法：把本文件与 jin_lexicon.simp.dict.yaml、你自己下载的 cn_dicts 文件夹放在同一目录
+#（Rime 用户目录下对应词典目录即可）。
+# cn_dicts 需自备：从 rime-ice 下载 cn_dicts 文件夹（8105 单字 + base 基础词）。
+# 许可提醒：rime-ice 为 GPL 许可；cn_dicts 的 GPL 文件不要随产品分发，本仓库不捆绑它们。
+# 启用：在你的拼音方案（如 rime_ice.schema.yaml）里设置 translator/dictionary: my_keyboard，
+#然后重新部署（Rime 菜单「部署」/ librime 重新部署）。
+# 非 Rime 输入法（舒写）：不用本文件，见 tools/import_crawler_lexicon.py 把同一份爬虫产出
+#直接转成舒写的 assets/boost.tsv 原生格式。
+---
+name: my_keyboard
+version: "1.0"
+sort: by_weight
+import_tables:
+  - cn_dicts/8105
+  - cn_dicts/base
+  - jin_lexicon.simp
+...

@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.6 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.7 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.6 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.7 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.6）：
+按实际代码核实（0.1.2.7）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -187,7 +187,19 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.6 的下一版是 0.1.2.7）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.7 的下一版是 0.1.2.8）。
+
+### [0.1.2.7] — 2027-01-02
+
+- 修复（真机截图）：传了皮肤背景图片/视频后，背景溢出键盘底边、盖到键盘下方宿主界面上播放，键本身不透明看不到背景——根因是背景子视图用 MATCH_PARENT 挂普通 FrameLayout 测窗口高，父容器按屏幕上限量背景、图片固有高度把 IME 窗口撑到满屏高，键盘内容顶在窗口顶部。改为专用 SkinBackgroundFrame：先量键盘本体包高定窗口高，图片/视频背景只取本体测到的尺寸并 clipChildren 裁在键盘内容区内，键盘底边贴屏幕底；选择/移除背景、隐藏显示键盘、快速打字与调高都不溢出、不重启播放（防重入键不变）
+- 新增：爬虫词库接入（lexicon_suite.py 产出 → 双路交付）——给 Rime 用户的 `rime/my_keyboard.dict.yaml` 主词典（import_tables 引自备的 cn_dicts/8105、cn_dicts/base 与 jin_lexicon.simp，文件头注明 cn_dicts 需自下载、rime-ice 为 GPL 且其文件不捆进本仓库，方案里设 translator/dictionary: my_keyboard 再重新部署）；给舒写自己的 `tools/import_crawler_lexicon.py`，把同一份爬虫产出（jin_lexicon.simp.dict.yaml / merged_lexicon.csv / lexicon_state.json）转成原生词库格式（无空格拼音\t词\t词频、ü→v、音节数=字数与音节表双校验、与现有词库去重取大）写入 boost.tsv，不引入任何 rime-ice 词表。舒写不是 Rime：它是本仓库自定义 Kotlin 拼音引擎（engine/Lexicon.kt 的 Lexicon.load 从 assets 的 lexicon.tsv+cedict.tsv+unihan.tsv+boost.tsv 合并加载）。本次入库存入爬虫包 reviews 里的种子三条（桂枝汤为原词库没有的新词、长恨歌/阿胶为正确读音加权）——爬虫 zip 本身只含生成代码无产出数据文件，真正跑完爬虫后用同一脚本批量导入即可
+- 说明：debug 测试构建，未经真机验证（新词条在真机候选中的位置待复测）
+
+### [0.1.2.7] — 2027-01-02
+
+- Fixed (on-device screenshot): after setting a skin background image/video, the background overflowed below the keyboard and played over the host UI under it, while the keys themselves stayed opaque — root cause: the background views were MATCH_PARENT children of a plain FrameLayout, so measuring the wrap-content window measured the background against the screen-height cap and the image's intrinsic height stretched the IME window to full-screen height with the keyboard content pinned at its top. The root is now a dedicated SkinBackgroundFrame: it measures the keyboard body first (window height wraps the content), sizes the image/video background to exactly the body's measured size, and clips children to the keyboard area, so the keyboard's bottom edge sits on the screen bottom; picking/removing a background, hiding/showing the keyboard, fast typing and height adjustment neither overflow nor restart playback (the anti-reentry key is unchanged)
+- New: crawler lexicon integration (lexicon_suite.py output, delivered both ways) — for Rime users, `rime/my_keyboard.dict.yaml` (import_tables pulls your own cn_dicts/8105, cn_dicts/base and jin_lexicon.simp; the header notes cn_dicts must be downloaded yourself, rime-ice is GPL and its files are not bundled in this repo; set translator/dictionary: my_keyboard in your schema and redeploy). For Shuxie itself, `tools/import_crawler_lexicon.py` converts the same crawler output (jin_lexicon.simp.dict.yaml / merged_lexicon.csv / lexicon_state.json) into the native lexicon format (joined pinyin / word / freq, ü→v, syllable-count and syllable-table validation, dedup-keep-max against the existing lexicon) and writes boost.tsv — no rime-ice word tables are imported. Shuxie is not Rime: it is this repo's own Kotlin pinyin engine (Lexicon.load in engine/Lexicon.kt merges assets lexicon.tsv+cedict.tsv+unihan.tsv+boost.tsv). This release stores the crawler zip's three seed entries (桂枝汤 is genuinely new; 长恨歌/阿胶 boost their correct readings) — the zip itself contained only the generator code and no output data file, so after a real crawl the same script imports the full result
+- Note: debug test build, not yet verified on a real device (new entries' on-device candidate positions await retesting)
 
 ### [0.1.2.6] — 2027-01-02
 
@@ -398,7 +410,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.6 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.7 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -446,7 +458,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.6 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.7 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -466,7 +478,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.6):
+Verified against the actual code (0.1.2.7):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -521,7 +533,7 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.6 is 0.1.2.7).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.7 is 0.1.2.8).
 
 ### [0.1.2.6] — 2027-01-02
 
