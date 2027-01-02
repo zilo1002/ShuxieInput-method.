@@ -76,12 +76,89 @@ object KeyboardGeometry {
         panelName: String,
         symbolsPage: Boolean,
         handwriting: Boolean,
-        scale: Float
-    ): Float? = when {
-        panelName == "SYMBOLS" || panelName == "LANG" -> nineTotalDp(scale)
-        panelName != "NONE" -> null
-        handwriting -> null
-        else -> nineTotalDp(scale)
+        scale: Float,
+        landscape: Boolean = false,
+        screenHeightDp: Float = 0f
+    ): Float? {
+        // 横屏：钉高清单不变（NONE/SYMBOLS/LANG），只是把九键总高钳进横屏
+        // 可用预算（见 landscapePinnedHeightDp）；调节面板横屏同样钳预算，
+        // 避免预览键盘把底行推出屏幕。竖屏（默认参）逐字保持原口径。
+        val pinned: Float? = when {
+            panelName == "SYMBOLS" || panelName == "LANG" -> nineTotalDp(scale)
+            panelName != "NONE" -> null
+            handwriting -> null
+            else -> nineTotalDp(scale)
+        }
+        if (!landscape || screenHeightDp <= 0f) return pinned
+        return when {
+            pinned != null -> minOf(pinned, landscapeAreaBudgetDp(screenHeightDp))
+            panelName == "ADJUST" -> landscapeAreaBudgetDp(screenHeightDp)
+            else -> null
+        }
+    }
+
+    // ---------- 横屏与多机型几何（0.1.3.4 纯逻辑） ----------
+
+    /** 工具栏/候选栏/快捷翻译细条/外边距在横屏上预留的总高度（dp）。 */
+    const val LANDSCAPE_BAR_RESERVE_DP: Float = 118f
+
+    /** 横屏键盘区最小可用高度，矮于此宁可让宿主少露一点也不把键压扁到不能点。 */
+    const val LANDSCAPE_MIN_AREA_DP: Float = 150f
+
+    /** 面板标题行在滚动区之外占的高度预留（gridButtons 等滚动视口钳高用）。 */
+    const val PANEL_TITLE_RESERVE_DP: Float = 40f
+
+    /** 横竖判定（dp 口径，宽大于高即横屏；零/负尺寸不判横屏）。 */
+    fun isLandscapeDp(widthDp: Float, heightDp: Float): Boolean =
+        widthDp > 0f && heightDp > 0f && widthDp > heightDp
+
+    /**
+     * 横屏键盘区预算：屏幕高扣掉栏与边距预留，下限 [LANDSCAPE_MIN_AREA_DP]。
+     * 例：高 360dp 的横屏预算 242dp，九键总高 228dp 不受影响；
+     * 高 320dp 时预算 202dp，键盘区钳到 202dp，底边不推出屏幕。
+     */
+    fun landscapeAreaBudgetDp(screenHeightDp: Float): Float =
+        (screenHeightDp - LANDSCAPE_BAR_RESERVE_DP).coerceAtLeast(LANDSCAPE_MIN_AREA_DP)
+
+    /** 横屏下钉高：九键总高与横屏预算取小。 */
+    fun landscapePinnedHeightDp(screenHeightDp: Float, scale: Float): Float =
+        minOf(nineTotalDp(scale), landscapeAreaBudgetDp(screenHeightDp))
+
+    /**
+     * 面板滚动视口高度：竖屏原样用想要的高度；横屏钳进「横屏预算 − 标题预留」，
+     * 保证滚动区本身（不只是内容）不出屏幕、滚到底也够得着最后一行。
+     */
+    fun scrollHeightDp(
+        wantedDp: Float,
+        landscape: Boolean,
+        screenHeightDp: Float,
+        reserveDp: Float = PANEL_TITLE_RESERVE_DP
+    ): Float {
+        if (!landscape || screenHeightDp <= 0f) return wantedDp
+        val cap = (landscapeAreaBudgetDp(screenHeightDp) - reserveDp).coerceAtLeast(80f)
+        return minOf(wantedDp, cap)
+    }
+
+    /**
+     * 手写板高（dp）：竖屏保持旧口径（全屏 42% 屏高钳 240..360、半屏三行键高）；
+     * 横屏按预算扣掉标题条+识别条+底行（约 150dp）后取剩余，下限保住可写。
+     */
+    fun handwritingPadHeightDp(
+        full: Boolean,
+        scale: Float,
+        landscape: Boolean,
+        screenHeightDp: Float
+    ): Float {
+        val fixedRowsDp = 150f
+        return if (landscape && screenHeightDp > 0f) {
+            val room = landscapeAreaBudgetDp(screenHeightDp) - fixedRowsDp
+            if (full) room.coerceIn(96f, 240f)
+            else minOf(keyHeightDp(3, scale), room.coerceAtLeast(88f))
+        } else if (full) {
+            (screenHeightDp * 0.42f).coerceIn(240f, 360f)
+        } else {
+            keyHeightDp(3, scale)
+        }
     }
 
 }
@@ -174,4 +251,38 @@ object FullKeyboardLayout {
 
     /** 第一行键串：数字角标按它从左到右对应 1..0（仅第一行字母带数字角标）。 */
     fun topRow(lang: Lang): String = renderedLetterRows(lang)[0]
+}
+
+/**
+ * 游戏小悬浮键盘（0.1.3.4）几何（纯逻辑）：只决定方框尺寸/是否启用/拖拽钳位，
+ * 键位本身复用九键/笔画原 builder（没有第二套布局）。
+ * 系统页面的限制：输入法视图不能离开系统 IME 窗口，本方框是窗口内
+ * 可拖动缩小版，拖拽范围限键盘区内部；报告按此口径如实写，不冒充全屏悬浮。
+ */
+object MiniKeyboardLogic {
+    /** 顶条拖拽把手高（dp），不占键区。 */
+    const val HANDLE_DP: Float = 28f
+
+    fun useMini(miniOn: Boolean, panelNone: Boolean, nineOrStroke: Boolean): Boolean =
+        miniOn && panelNone && nineOrStroke
+
+    /** 方框宽：小屏按屏宽 72%、封顶 260dp、保底 180dp（窄大屏都适配）。 */
+    fun sizeDp(screenWidthDp: Float): Float {
+        val byScreen = (screenWidthDp * 0.72f).coerceAtLeast(180f)
+        return minOf(byScreen, 260f)
+    }
+
+    /** 方框总高 = 把手 + 九键四行总高（与正常九键同高口径）+ 上下边距。 */
+    fun heightDp(keyHeightScale: Float): Float =
+        HANDLE_DP + KeyboardGeometry.nineTotalDp(keyHeightScale) + 6f
+
+    /** 拖拽偏移钳位（像素）：方框始终整块留在键盘区内，负值钳 0。 */
+    fun clampOffsetPx(
+        desiredX: Int, desiredY: Int,
+        boxW: Int, boxH: Int, areaW: Int, areaH: Int
+    ): Pair<Int, Int> {
+        val maxX = maxOf(0, areaW - boxW)
+        val maxY = maxOf(0, areaH - boxH)
+        return desiredX.coerceIn(0, maxX) to desiredY.coerceIn(0, maxY)
+    }
 }

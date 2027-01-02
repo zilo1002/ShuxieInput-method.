@@ -114,6 +114,24 @@ object Skins {
 
     fun get(index: Int, nightMode: Boolean): Skin =
         if (nightMode) NIGHT else ALL[index.coerceIn(0, ALL.size - 1)]
+
+    /**
+     * 键盘生效皮肤单一口径：夜间优先（自定义与按键效果都不套，夜间必黑），
+     * 否则预设/自定义四色之上统一套按键透明度与毛玻璃。
+     * App 预览（MainActivity.keyboardSkinNow）与真键盘（ShuxieImeService.skin）
+     * 共用此函数，保证预览里看到的键色/透明度与真机一致（0.1.3.4）。
+     */
+    fun effective(
+        index: Int, nightMode: Boolean,
+        customBg: Int, customKeyBg: Int, customKeyText: Int, customAccent: Int,
+        keyAlphaPct: Int, keyFrostPct: Int
+    ): Skin {
+        val base = get(index, nightMode)
+        return if (nightMode) base else SkinEffects.apply(
+            applyCustom(base, customBg, customKeyBg, customKeyText, customAccent),
+            keyAlphaPct, keyFrostPct
+        )
+    }
 }
 
 /**

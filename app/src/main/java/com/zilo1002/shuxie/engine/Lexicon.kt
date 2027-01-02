@@ -29,11 +29,13 @@ class Lexicon private constructor(
     // 全部音节的九键码（去重、按码长降序），加载时算一次：九键多音节单字
     // 保底每次按键都要找数字串的前缀音节码，逐键重算全部音节码纯属浪费。
     private val syllableT9CodesDesc: List<String>
+    private val byFreqDesc: List<LexEntry>
 
     init {
         // 词条按词频降序排一次，三组索引 groupBy 后天然保持词频序，
         // 不再每组重复排序（词库扩到 16.8 万条后加载时间的主要来源）。
         val byFreq = entries.sortedByDescending { it.freq }
+        byFreqDesc = byFreq
         byPinyin = byFreq.groupBy { it.pinyin }
         sortedPinyins = byPinyin.keys.sorted()
         // 首字母/九键码按拼音缓存：不同拼音数远少于词条数，避免逐条重复切分
@@ -60,6 +62,10 @@ class Lexicon private constructor(
     /** 九键码对应的全部单字（词频降序，不截断），含生僻字。 */
     fun singleCharsByT9(digits: String): List<LexEntry> =
         singlesByT9[digits].orEmpty()
+
+    /** 中文联想：以刚上屏词为前缀的词条（词频序、去重、排除自身），见 AssociationLogic。 */
+    fun wordsWithPrefix(prefix: String, limit: Int = 12): List<String> =
+        AssociationLogic.nextWords(prefix, byFreqDesc.map { it.word }, limit)
 
     /** 数字串的全部前缀音节码（码长降序；直接来自加载时预计算表，逐键不重算）。 */
     fun t9PrefixCodes(digits: String): List<String> =

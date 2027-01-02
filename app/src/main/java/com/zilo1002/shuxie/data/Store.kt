@@ -17,6 +17,8 @@ data class Settings(
     var skin: Int = 0,
     var nightMode: Boolean = false,
     var traditional: Boolean = false,
+    var chineseAssoc: Boolean = false, // 中文联想：选完词/字上屏后显示以其为前缀的词
+    var miniKeyboard: Boolean = false, // 游戏小悬浮键盘（九键/笔画方框缩小版）
     var oneHand: Int = 0, // 0 关，1 左，2 右
     var raiseDp: Int = 0,
     var keyHeightScale: Float = 1.0f,
@@ -144,6 +146,8 @@ class Store(context: Context) : PersonalAdjuster {
         s.skinBgCropY = if (cY.isFinite()) cY.coerceIn(0f, 1f) else 0.5f
         s.nightMode = prefs.getBoolean("night", false)
         s.traditional = prefs.getBoolean("traditional", false)
+        s.chineseAssoc = prefs.getBoolean("chinese_assoc", false)
+        s.miniKeyboard = prefs.getBoolean("mini_keyboard", false)
         s.oneHand = prefs.getInt("onehand", 0).coerceIn(0, 2)
         s.raiseDp = prefs.getInt("raise", 0).coerceIn(0, 56)
         // 缩放存坏（如 0/NaN）会让键帽与文字消失到不可见，读入时钳到可用范围
@@ -219,6 +223,8 @@ class Store(context: Context) : PersonalAdjuster {
             .putFloat("skin_bg_crop_y", s.skinBgCropY)
             .putBoolean("night", s.nightMode)
             .putBoolean("traditional", s.traditional)
+            .putBoolean("chinese_assoc", s.chineseAssoc)
+            .putBoolean("mini_keyboard", s.miniKeyboard)
             .putInt("onehand", s.oneHand)
             .putInt("raise", s.raiseDp)
             .putFloat("keyh", s.keyHeightScale)

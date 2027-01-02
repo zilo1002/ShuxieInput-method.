@@ -30,6 +30,7 @@ import com.zilo1002.shuxie.ime.Design
 import com.zilo1002.shuxie.ime.LoopSegmentView
 import com.zilo1002.shuxie.ime.Skin
 import com.zilo1002.shuxie.ime.SkinBgStore
+import com.zilo1002.shuxie.ime.SkinBgResolve
 import com.zilo1002.shuxie.ime.Skins
 import com.zilo1002.shuxie.ime.SkinEffects
 import com.zilo1002.shuxie.ime.SkinStorageKeys
@@ -84,6 +85,8 @@ class MainActivity : Activity() {
     // 绝不读键盘的预设/四色/背景/夜间等设置——键盘自定义皮肤再怎么改，
     // App 六页配色都不变（真机反馈「为什么 app 的皮肤也跟着变」修复，见 SkinStorageKeys）。
     // 本页「键盘与皮肤」改的是键盘那份设置，实时预览也只预览键盘效果。
+    // 0.1.3.4：预览/真机同源——夜间模式背景图/视频在预览与真键盘都不显示，
+    // 图片文件缺失时都落到视频，都缺失都回纯色，透明/毛玻璃/裁剪只算一份。
     private fun currentSkin(): Skin =
         SkinStorageKeys.appSkin(store.loadAppSkinPreset())
 
@@ -102,7 +105,7 @@ class MainActivity : Activity() {
 
     private fun cardBackground(fill: Int = card): GradientDrawable =
         GradientDrawable().apply {
-            cornerRadius = dp(12f).toFloat()
+            cornerRadius = dp(16f).toFloat()
             setColor(fill)
             setStroke(dp(1f), hairline)
         }
@@ -180,6 +183,7 @@ class MainActivity : Activity() {
         setTextColor(ink)
         applyFont(medium = true)
         setPadding(0, dp(26f), 0, dp(8f))
+        letterSpacing = 0.02f
         includeFontPadding = true
     }
 
@@ -215,7 +219,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             minimumHeight = dp(56f)
-            setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+            setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
+            background = cardBackground()
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, dp(3f), 0, dp(3f)) }
         }
         row.addView(TextView(this).apply {
             text = label
@@ -414,15 +422,40 @@ class MainActivity : Activity() {
             cropCenterYDraft = settings.skinBgCropY
             cropDraftReady = true
         }
-        fun keyboardSkinNow(): Skin {
-            val base = Skins.get(settings.skin, settings.nightMode)
-            return if (settings.nightMode) base else SkinEffects.apply(
-                Skins.applyCustom(
-                    base, settings.customBg, settings.customKeyBg,
-                    settings.customKeyText, settings.customAccent
-                ),
-                settings.skinKeyAlpha, settings.skinKeyFrost
-            )
+        fun keyboardSkinNow(): Skin = Skins.effective(
+            settings.skin, settings.nightMode,
+            settings.customBg, settings.customKeyBg,
+            settings.customKeyText, settings.customAccent,
+            settings.skinKeyAlpha, settings.skinKeyFrost
+        )
+        // 预览与真机键盘共用同一套背景生效解析（0.1.3.4）：文件可读性、
+        // 图片缺失落视频、夜间不显媒体、裁剪与透明/毛玻璃都只算这一份。
+        fun previewBgEffective(
+            imageAvailable: Boolean, videoAvailable: Boolean
+        ): SkinBgResolve.Effective = SkinBgResolve.resolve(
+            nightMode = settings.nightMode,
+            imageName = settings.skinBgImage,
+            videoName = settings.skinBgVideo,
+            imageAvailable = imageAvailable,
+            videoAvailable = videoAvailable,
+            videoStartSec = settings.skinBgVideoStartSec,
+            videoEndSec = settings.skinBgVideoEndSec,
+            bgAlphaPct = settings.skinBgAlpha,
+            bgFrostPct = settings.skinBgFrost,
+            cropZoom = settings.skinBgCropZoom,
+            cropX = settings.skinBgCropX,
+            cropY = settings.skinBgCropY
+        )
+        fun previewFileAvailable(image: Boolean): Boolean {
+            val named = if (image) settings.skinBgImage else settings.skinBgVideo
+            if (named.isEmpty()) return false
+            return (if (image) {
+                SkinBgStore.imageFile(this@MainActivity, named)
+                    ?: SkinBgStore.existingImage(this@MainActivity)
+            } else {
+                SkinBgStore.videoFile(this@MainActivity, named)
+                    ?: SkinBgStore.existingVideo(this@MainActivity)
+            }) != null
         }
         // 裁剪编辑器登记表：图片（视图+媒体尺寸）与视频视图，拖动/缩放时统一刷新
         val cropImageEditors = mutableListOf<Pair<ImageView, Pair<Int, Int>>>()
@@ -537,7 +570,7 @@ class MainActivity : Activity() {
         var previewFrost: View? = null
         var previewHasMedia = false
         fun keyShape(color: Int, eff: Skin): GradientDrawable = GradientDrawable().apply {
-            cornerRadius = dp(9f).toFloat()
+            cornerRadius = dp(10f).toFloat()
             setColor(color)
             setStroke(dp(1f), Design.hairline(eff))
         }
@@ -545,8 +578,13 @@ class MainActivity : Activity() {
         fun refreshPreview() {
             val eff = keyboardSkinNow()
             previewRootRef?.setBackgroundColor(eff.bg)
-            val alphaPct = settings.skinBgAlpha.coerceIn(0, 100)
-            val radius = SkinEffects.blurRadiusPx(settings.skinBgFrost)
+            val bgEff = previewBgEffective(
+                previewFileAvailable(image = true),
+                previewFileAvailable(image = false)
+            )
+            previewHasMedia = bgEff.kind != SkinBgResolve.Kind.NONE
+            val alphaPct = bgEff.bgAlphaPct
+            val radius = SkinEffects.blurRadiusPx(bgEff.bgFrostPct)
             val effect = if (radius > 0f) {
                 try { RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) }
                 catch (_: Exception) { null }
@@ -558,9 +596,7 @@ class MainActivity : Activity() {
                 val dh = drawable?.intrinsicHeight ?: 0
                 if (width > 0 && height > 0 && dw > 0 && dh > 0) {
                     val saved = cropDraft()
-                    setCropDraft(BgCrop.fromSettings(
-                        settings.skinBgCropZoom, settings.skinBgCropX, settings.skinBgCropY
-                    ))
+                    setCropDraft(bgEff.crop)
                     applyCropToImage(this, dw, dh)
                     setCropDraft(saved)
                 }
@@ -568,15 +604,12 @@ class MainActivity : Activity() {
             previewBgVideo?.apply {
                 alpha = alphaPct / 100f
                 try { setRenderEffect(effect) } catch (_: Exception) {}
-                setCropTransform(
-                    settings.skinBgCropZoom, settings.skinBgCropX, settings.skinBgCropY
-                )
+                setCropTransform(bgEff.crop.zoom, bgEff.crop.centerX, bgEff.crop.centerY)
             }
             previewFrost?.apply {
-                val frost = settings.skinBgFrost.coerceIn(0, 100)
-                if (previewHasMedia && frost > 0) {
+                if (bgEff.kind != SkinBgResolve.Kind.NONE && bgEff.bgFrostPct > 0) {
                     visibility = View.VISIBLE
-                    val a = (SkinEffects.bgFrostOverlayAlpha(frost) * 60 / 100).coerceIn(0, 255)
+                    val a = bgEff.frostOverlayAlpha
                     setBackgroundColor((a shl 24) or (eff.bg and 0x00FFFFFF))
                 } else visibility = View.GONE
             }
@@ -602,8 +635,11 @@ class MainActivity : Activity() {
         val previewVideoFile = if (settings.skinBgVideo.isNotEmpty()) {
             SkinBgStore.videoFile(this, settings.skinBgVideo) ?: SkinBgStore.existingVideo(this)
         } else null
-        if (previewImageFile != null) {
-            previewHasMedia = true
+        val previewMountEff = previewBgEffective(
+            previewImageFile != null, previewVideoFile != null
+        )
+        previewHasMedia = previewMountEff.kind != SkinBgResolve.Kind.NONE
+        if (previewMountEff.kind == SkinBgResolve.Kind.IMAGE && previewImageFile != null) {
             val iv = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.MATRIX
                 setImageBitmap(SkinBgStore.decodeSampled(previewImageFile, 720))
@@ -613,15 +649,12 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
             iv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> refreshPreview() }
-        } else if (previewVideoFile != null) {
-            previewHasMedia = true
+        } else if (previewMountEff.kind == SkinBgResolve.Kind.VIDEO &&
+            previewVideoFile != null
+        ) {
             val pv = LoopSegmentView(this)
             skinBgViews += pv
-            pv.setSource(
-                previewVideoFile,
-                settings.skinBgVideoStartSec * 1000,
-                settings.skinBgVideoEndSec * 1000
-            )
+            pv.setSource(previewVideoFile, previewMountEff.startMs, previewMountEff.endMs)
             previewBgVideo = pv
             previewRoot.addView(pv, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -828,8 +861,8 @@ class MainActivity : Activity() {
                     skinBgViews += pv
                     pv.setSource(
                         f,
-                        settings.skinBgVideoStartSec * 1000,
-                        settings.skinBgVideoEndSec * 1000
+                        maxOf(settings.skinBgVideoStartSec, 0) * 1000,
+                        maxOf(settings.skinBgVideoEndSec, settings.skinBgVideoStartSec + 1) * 1000
                     )
                     col.addView(pv, LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(210f)
@@ -1018,6 +1051,12 @@ class MainActivity : Activity() {
         col.addView(title("输入设置"))
         col.addView(switchRow("繁体输入", settings.traditional) {
             settings.traditional = it; store.saveSettings(settings)
+        })
+        col.addView(switchRow("中文联想（选词后接着联想可接词）", settings.chineseAssoc) {
+            settings.chineseAssoc = it; store.saveSettings(settings)
+        })
+        col.addView(switchRow("游戏小键盘（九键方框，可拖动）", settings.miniKeyboard) {
+            settings.miniKeyboard = it; store.saveSettings(settings)
         })
         col.addView(switchRow("按键音效", settings.sound) {
             settings.sound = it; store.saveSettings(settings)

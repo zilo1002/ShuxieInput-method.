@@ -61,6 +61,10 @@ class PinyinEngine(
     private val lexicon: Lexicon,
     private val personal: PersonalAdjuster = NoPersonal
 ) {
+    /** 中文联想：转发词库前缀查询（见 AssociationLogic）。 */
+    fun wordsWithPrefix(prefix: String, limit: Int = 12): List<String> =
+        lexicon.wordsWithPrefix(prefix, limit)
+
     /**
      * 把输入切成音节序列（DP，优先音节数少、每段都是合法音节）。
      * 末尾允许一个不完整音节（某个合法音节的前缀），用 [Segmentation.partial] 表示。

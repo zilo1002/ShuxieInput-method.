@@ -658,3 +658,78 @@ object BgCrop {
         centerY = if (y.isFinite()) y.coerceIn(0f, 1f) else 0.5f
     )
 }
+
+/**
+ * 背景生效解析单一口径（纯逻辑，可单元测试）：App 预览与真键盘共用。
+ *
+ * 旧问题（0.1.3.4 真机）：预览只看设置名就把背景画上、真键盘却按
+ * 「夜间不显示 + 文件存在 + 解码完成」二次判断，两边口径不一致；
+ * 图片还是异步解码，先建好的栏底色按纯色建成不透明、解码回来没人改透明，
+ * 表现为「预览里有背景、真键盘没有，要开工具箱绕一圈重建才出来」。
+ * 现统一为：本对象只吃纯数值（夜间、设置名、文件可用性、透明度、毛玻璃、
+ * 裁剪、起止秒），产出 [Effective]；调用方按 Effective 挂媒体层，
+ * 栏底色透明与否只看 [Effective.barTransparent]（配置即透明，不等解码完成）。
+ *
+ * 取舍顺序：夜间开 -> 无背景；图片配置且文件可用 -> 图片；
+ * 图片不可用但视频可用 -> 视频（旧预览会这样回退、旧真键盘不会，现统一回退）；
+ * 都不可用 -> 无背景（回退纯色底，调用方按需提示一次）。
+ * 视频起止秒统一修正：end<=start 时取 start+1 秒，保证预览/真键盘同一段。
+ * 视频与图片的差异只在媒体层（硬件表面循环播放 vs 位图矩阵），
+ * 透明度/毛玻璃/裁剪/栏透明口径三者共用同一份 Effective。
+ */
+object SkinBgResolve {
+
+    enum class Kind { NONE, IMAGE, VIDEO }
+
+    data class Effective(
+        val kind: Kind,
+        val startMs: Int = 0,
+        val endMs: Int = 0,
+        val bgAlphaPct: Int = 100,
+        val bgFrostPct: Int = 0,
+        /** 毛玻璃乳白罩 alpha（0..255，与旧两处公式一致：浓度换算后取 60%）。 */
+        val frostOverlayAlpha: Int = 0,
+        val crop: BgCrop.Transform = BgCrop.Transform(),
+        /** 配置了可用背景时栏底色放透明透出背景层（不等图片解码完成）。 */
+        val barTransparent: Boolean = false
+    )
+
+    fun resolve(
+        nightMode: Boolean,
+        imageName: String,
+        videoName: String,
+        imageAvailable: Boolean,
+        videoAvailable: Boolean,
+        videoStartSec: Int,
+        videoEndSec: Int,
+        bgAlphaPct: Int,
+        bgFrostPct: Int,
+        cropZoom: Float,
+        cropX: Float,
+        cropY: Float
+    ): Effective {
+        val alpha = bgAlphaPct.coerceIn(0, 100)
+        val frost = bgFrostPct.coerceIn(0, 100)
+        val crop = BgCrop.fromSettings(cropZoom, cropX, cropY)
+        val overlay = (SkinEffects.bgFrostOverlayAlpha(frost) * 60 / 100).coerceIn(0, 255)
+        if (nightMode) return Effective(Kind.NONE, bgAlphaPct = alpha, bgFrostPct = frost, crop = crop)
+        val startMs = videoStartSec.coerceAtLeast(0) * 1000
+        var endMs = videoEndSec.coerceAtLeast(0) * 1000
+        if (endMs <= startMs) endMs = startMs + 1000
+        val kind = when {
+            imageName.isNotEmpty() && imageAvailable -> Kind.IMAGE
+            videoName.isNotEmpty() && videoAvailable -> Kind.VIDEO
+            else -> Kind.NONE
+        }
+        return Effective(
+            kind = kind,
+            startMs = if (kind == Kind.VIDEO) startMs else 0,
+            endMs = if (kind == Kind.VIDEO) endMs else 0,
+            bgAlphaPct = alpha,
+            bgFrostPct = frost,
+            frostOverlayAlpha = if (kind == Kind.NONE) 0 else overlay,
+            crop = crop,
+            barTransparent = kind != Kind.NONE
+        )
+    }
+}

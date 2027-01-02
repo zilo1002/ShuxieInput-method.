@@ -190,6 +190,19 @@ ShuxieInput-method./
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.9 的下一版是 0.1.3.0）。
 
+### [0.1.3.4] — 2027-01-02
+
+- 背景预览/真机同源（真机反馈「预览里看着好、实际键盘背景没出来，点一下工具箱回来才显示」）：根因是预览只看设置名就把背景画上、真键盘却按夜间/文件/解码完成二次判断，且图片异步解码期间三栏已按纯色建成不透明、解码回来没人改透明。本版背景生效解析统一为一份纯逻辑（夜间不显媒体、图片缺失落视频、都缺失回纯色、起止秒/透明度/毛玻璃/裁剪只算一次），App 预览与真键盘共用；栏底色按配置即时透明、不再等解码，解码完成/视频就绪时再补刷一次，键盘重开时皮肤签名变了整盘重建，不用再绕工具箱。
+- 工具箱按行对齐、标签不切（真机截图反馈）：十二格改十四格后每行四格顶部/底部/高度只由统一格高与边距决定，图标行与标签行各自固定高居中；标签字号按格宽与字体缩放提前算（320–480dp 宽、系统缩放至 1.3 倍下单行完整显示），「自定义皮肤/定制工具栏/帮助与反馈」等长标签不再被切尾或挤出格外。
+- 切应用自动收键盘：输入结束（切 App/失焦）后延时 450ms 判定，期间没有新输入框开始才收起；同 App 内换输入框不误关，组字尾巴走既有提交口径不变，回文本框由系统照常重开。
+- 横屏与多机型适配：横屏键盘区按屏幕高度预算钳高（钉高面板、调节条、手写与各滚动面板都进同一预算），竖屏钉高口径与 0.1.3.3 完全一致；格宽/字号按实际屏宽_dp 计算，覆盖窄屏到宽屏与高密度/大字体缩放。当前包为安卓版，iPhone 需另做 iOS 版，不在本包内覆盖。
+- 繁体真生效（真机反馈「繁体开关开启后并没有打繁体」）：旧开关只变标签、不改输出。本版上屏前统一转换，词级短语优先（头发→頭髮、开发→開發、然后/皇后/见面/台风 等多义字按词定字），字级多义字单出时保持简体避免误转，无收录词组不外推；关开关或非中文模式零改变。
+- 中文联想：新增开关（工具箱与 App 输入设置页同名开关），选完中文词/字上屏、无组字时候选区显示以刚上屏词为前缀的可接词（词频序），点任意联想词继续上屏并从该词链式往下接；关开关、英文/外文模式、组字中、面板/翻译态都不显示。
+- 游戏小键盘：新增开关，开启时中文九键/笔画改为正方形小方框（宽约屏宽 72%、上限 260dp）放在键盘区内，内容仍是正常九键/笔画布局，候选与打字行为不变，顶部把手可拖动移位（钳在键盘区内）。系统限制：输入法不能离开系统窗口真悬浮到别的 App 上方，本版是窗口内可拖缩小版，真机手感待验。
+- 大写双击锁定：拼音全键与英文全键下，单击上档为一次性大写（打一个字母回小写），立刻再点一次锁定连续大写，锁定中单击立即解锁；德文/日文/九键等不进锁定（再点只关一次性）。切换键盘布局/语言时大小写状态清回小写。
+- 界面美化（按「根据你的审美把界面美化一下」）：App 设置开关行改为带描边的圆角卡片、卡片圆角加大，标题加微字距；键盘键帽与卡片圆角略放大，工具箱格子统一描边与按下态。只改观感，不动布局尺寸与功能入口。
+- 说明：本地测试构建，未经真机验证（背景首帧速度、工具箱十四格在你机上的字号、切应用收起、横屏各面板高度、繁体词表覆盖、联想与小键盘拖动手感、双击锁定手感均待真机复测）。
+
 ### [0.1.3.3] — 2027-01-02
 
 - 删底部白色 pill（真机反馈「这个下面是？删掉」）：0.1.3.2 应用底部抽屉书签外有一条白色圆角前板（板面带一道小横杠拉手），盖住六张书签的下半截；本版整条移除该前板，六张书签完整露出、短标签始终可见，选中页上浮与六页入口/跳转不变。
@@ -208,6 +221,19 @@ ShuxieInput-method./
 - 单字候选全量审计（真机反馈「整为啥没有单独的字」「很多都是有词组没有单独的字」）：根因是多音节主路径（全键多音节、九键主路径）没有首音节单字全量保底，只有隔断/锁定/单音节路径有，分段单字只取前 8~10 名再与整句/补全一起挤 60 条上限，常用字会被截出展开候选（全量审计：427 个有单字的音节、50357 个单字，旧口径每音节只保底 10 名时至少漏 46346 字）。现全键多音节按切分首音节、九键多音节按全部前缀音节码补齐单字（词频序、去重），兜底路径同口径；点选单字只消耗对应音节码长，后面的拼音/数字尾巴原样保留。审计脚本 tools/audit_singles.py 可复现计数，SinglesExpandTest 用真实词库逐音节回归（含 zhengli/zhengshang 的「整」）。
 - 长按删除清空（真机反馈「长按删除键一键删除」）：删除键图标上方加小字「长按清空」（与空格键「长按语音」同一小字位），短按/连按退格原行为不变；长按一次清空当前组字全部（音节/锁定段/分隔/双拼原码/韩文态一并清掉），绝不删已上屏正文，无组字时只给反馈不假装清除。九键/全键系（双拼/五笔/外文全键同路径）/笔画/数字页/符号页/手写底行删除键统一带小提示与长按动作（手写键盘长按先清笔迹、无笔迹再清组字）；旧「按住连删」随之移除。
 - 说明：本地测试构建，未经真机验证（底部书签外观与六页可达性、展开手感、打字灵敏度与快速连打、新符号显示、单字在展开网格的可达与点选尾巴、长按删除清空手感均待真机复测）。
+
+### [0.1.3.4] — 2027-01-02
+
+- Skin background preview/device alignment (device feedback: preview looked fine but the real keyboard showed no background until a toolbox round-trip): the preview used to judge by setting names while the real keyboard re-judged by night mode/file/decoding, and bars built opaque during async image decode were never made transparent afterwards. Background resolution is now a single pure function shared by the App preview and the real keyboard (night hides media, missing image falls back to video, both missing falls back to solid colour, and range/alpha/frost/crop are computed once); bar backgrounds go transparent from configuration (not from decode completion) and are refreshed when the image/video is ready, and reopening the keyboard rebuilds when the skin signature changed.
+- Toolbox rows aligned, labels uncut (device screenshot): with 14 cells every row of four shares one cell height and margins, icon and label rows have fixed heights, and label sizes are computed from cell width and font scales (single line at 320–480dp widths and system scale up to 1.3x), so long labels (custom skin / custom toolbar / help & feedback) are no longer truncated or squeezed out of their cells.
+- Auto-hide on app switch: after input finishes (app switch / focus loss) the keyboard hides after a 450ms check if no new input session started in between — switching fields inside the same app does not misfire, composition tails keep the existing commit behaviour, and the system reopens the keyboard normally when a field is focused again.
+- Landscape and multi-device adaptation: in landscape the keyboard area is capped by a screen-height budget (pinned panels, adjust strip, handwriting and scroll panels share it) while portrait pinned heights are unchanged from 0.1.3.3; cell widths and label sizes derive from real dp widths across narrow screens, high densities and large font scales. This package is Android-only; an iPhone build would be a separate iOS port and is not claimed here.
+- Traditional Chinese actually converts (device feedback: the switch only changed its label): committed text is now converted before insertion, with word-level phrases winning (头发→頭髮, 开发→開發, and polyphonic 后/面/台 by word), ambiguous single characters staying simplified to avoid wrong conversions, and unlisted combinations left as-is. Off, or non-Chinese modes, change nothing.
+- Chinese association: a new switch (toolbox and the App input-settings page) — after a Chinese word/character is committed with no composition active, the candidate bar shows continuations starting with it (frequency order); tapping one commits it and chains from that word. It stays hidden when off, in foreign modes, while composing, in panels, or in translate mode.
+- Game mini keyboard: a new switch turns Chinese 9-key/stroke into a square-ish small box (about 72% of screen width, capped at 260dp) inside the keyboard area with the normal layout, candidates and typing behaviour, draggable by its top handle (clamped inside the area). Platform limit stated plainly: an IME cannot truly float over other apps outside the system IME window, so this is a draggable in-window mini keyboard; on-device feel is still to verify.
+- Double-tap caps lock: on the pinyin full keyboard and the English keyboard, one tap gives one-shot uppercase (back to lowercase after a letter), a quick second tap locks continuous uppercase, and a tap while locked unlocks immediately. Other layouts (German/Japanese/9-key…) never lock — the second tap just cancels the one-shot. Changing layout/language resets the case state.
+- Interface polish (per request to beautify by judgement): App setting rows are now bordered rounded cards with larger radii and slightly tracked titles; key caps and cards are a touch rounder and toolbox cells share one stroke/pressed treatment. Appearance only — sizes and entries unchanged.
+- Note: local test build, not yet verified on a real device (first-frame background speed, toolbox label sizes on your phone, app-switch hiding, landscape panel heights, traditional coverage, association and mini-drag feel, and caps-lock feel all await on-device retesting).
 
 ### [0.1.3.3] — 2027-01-02
 

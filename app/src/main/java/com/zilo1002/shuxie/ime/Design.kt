@@ -24,8 +24,8 @@ object Design {
     const val FONT_ASSET = "shuxie-sans.otf"
 
     // ---- 圆角（dp） ----
-    const val RADIUS_KEY = 9f        // 键帽
-    const val RADIUS_CARD = 12f      // 面板卡片/按钮
+    const val RADIUS_KEY = 10f        // 键帽
+    const val RADIUS_CARD = 14f      // 面板卡片/按钮
     const val RADIUS_PILL = 999f     // 胶囊（标签/选中底）
     const val RADIUS_BUBBLE = 14f    // 按键气泡
 
