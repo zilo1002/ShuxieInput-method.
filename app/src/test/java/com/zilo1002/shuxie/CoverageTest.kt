@@ -237,7 +237,7 @@ class CoverageTest {
     @Test
     fun toolboxOrderMoreSettingsLast() {
         assertEquals("更多设置", DropdownLogic.TOOLBOX_LABELS.last())
-        assertEquals(11, DropdownLogic.TOOLBOX_LABELS.size)
+        assertEquals(12, DropdownLogic.TOOLBOX_LABELS.size)
         for (label in listOf(
             "键盘调节", "抬高", "按键反馈", "单手", "夜间", "繁体",
             "皮肤", "自定义皮肤", "定制工具栏", "帮助与反馈"

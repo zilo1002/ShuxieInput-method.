@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.8 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.9 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -70,6 +70,7 @@
 
 **工具箱（第一版先上这些）**
 
+- 快捷翻译（工具箱内；ML Kit 端上多语言互译——中文/英文/德文/日文/韩文，源语言自动检测或手动切换、目标语言可选、两语言可一键互换，上次选择会记住；首次用某语言对需联网下载模型）
 - 键盘调节（高度、字体大小）、抬高模式、按键反馈（音效/振动）
 - 单手键盘、夜间模式、繁体输入切换
 - 个性皮肤（内置数套，可切换）、定制工具栏
@@ -92,13 +93,13 @@
 
 ### 第一版明确不做（进路线图）
 
-双拼/笔画/五笔/手写（半屏/全屏）已于 0.1.2.3 实现（小鹤双拼、86 版五笔等，覆盖与限制见版本历史）；滑行与上滑输入、快捷翻译、悬浮键盘、游戏键盘、机械键盘、语音输入、法语/西班牙语、繁体注音与粤语方案、语言包下载体系、RTL 语言、多设备同步。
+双拼/笔画/五笔/手写（半屏/全屏）已于 0.1.2.3 实现（小鹤双拼、86 版五笔等，覆盖与限制见版本历史）；滑行与上滑输入、悬浮键盘、游戏键盘、机械键盘、语音输入、法语/西班牙语、繁体注音与粤语方案、语言包下载体系、RTL 语言、多设备同步。
 
 ## 🗺 后续路线图
 
 功能清单中的全部条目都会做，按阶段推进：
 
-- **第二阶段（补齐作者点名的键盘与工具）：** 双拼（小鹤/自然码等方案可选）、笔画、半屏手写、滑行输入、上滑输入、快捷翻译、悬浮键盘、游戏键盘、机械键盘、语音输入、自定义背景与按键布局。
+- **第二阶段（补齐作者点名的键盘与工具）：** 双拼（小鹤/自然码等方案可选）、笔画、半屏手写、滑行输入、上滑输入、悬浮键盘、游戏键盘、机械键盘、语音输入、自定义背景与按键布局。
 - **第三阶段（补齐语言与方案）：** 五笔、全屏手写、繁体中文（注音、仓颉/速成、粤语拼音）、法语、西班牙语，及各语言的本地化验收（标点、大小写、复合词、变体隔离）。
 - **第四阶段（体系化）：** 语言包下载/增量更新/校验回滚、RTL 与双向文本、折叠屏与平板布局、分离式键盘、外接键盘与物理键盘布局映射、自动填充联动、Direct Boot 降级、可选的加密同步。
 - **贯穿始终：** 词库授权审计、伪本地化测试、按语言最低可用验收清单、引擎与语言包版本兼容矩阵、纯本地诊断包导出。
@@ -107,7 +108,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.8 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.9 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,16 +133,16 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.8）：
+按实际代码核实（0.1.2.9）：
 
-- **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
+- **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）；`INTERNET`（仅当用户在工具箱使用快捷翻译且该语言对的端上模型尚未下载时联网下载模型，下载完成后翻译离线可用；核心打字不联网）。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
 - **数据收集：** 未接入统计与广告 SDK。
 - **本地存储：** 个人词库、常用语、剪贴板历史与设置存于应用私有目录。
 - **数据清除：** 应用内提供清除学习记录、剪贴板历史与全部本地数据的入口。
 - **隐私政策：** 无独立隐私政策网页（发布前补充）。
 
-**第三方服务与数据流向：** 语音识别为设备系统服务（见上）；其余功能无第三方服务接入。
+**第三方服务与数据流向：** 语音识别为设备系统服务（见上）；快捷翻译使用 Google ML Kit 端上翻译引擎，译文在本机生成、不把文字发送给第三方翻译服务，但每个语言对首次使用需联网从 Google 服务器下载语言模型（下载成功后离线可用；无 Google Play 服务或该语言对无端上模型时下载会失败，面板会明确报错并提示换语言对）。
 
 ## ⌨️ 手势 / 快捷键
 
@@ -153,7 +154,7 @@
 
 ## 🛠 技术栈
 
-原生 Android（Kotlin 2.0.21），InputMethodService，程序化 View 界面（无 Compose/AndroidX 依赖）。拼音引擎为自研 DP 切分 + 离线词库；词库数据来源与许可见 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md)。构建：Gradle 8.9 + Android Gradle Plugin 8.7.3，compileSdk/targetSdk 35，minSdk 35。
+原生 Android（Kotlin 2.0.21），InputMethodService，程序化 View 界面（无 Compose；AndroidX 仅为 ML Kit 传递依赖开启）。拼音引擎为自研 DP 切分 + 离线词库；词库数据来源与许可见 [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md)。构建：Gradle 8.9 + Android Gradle Plugin 8.7.3，compileSdk/targetSdk 35，minSdk 35。
 
 ## 💻 本地开发
 
@@ -188,6 +189,20 @@ ShuxieInput-method./
 ## 📜 版本历史
 
 版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.8 的下一版是 0.1.2.9）。
+
+### [0.1.2.9] — 2027-01-02
+
+- 新增（真机反馈补齐）：工具箱加「快捷翻译」——此前它只写在功能清单里、工具箱里根本没有入口，本版真正接入。取词顺序为当前组字（可读文本）→ 宿主选区文字，两者都没有时面板明确提示先组字或选中文字；面板内可切换源语言（自动/中文/English/Deutsch/日本語/한국어 点按循环）与目标语言（五种语言点按循环），并有一键互换源↔目标的按钮；切换语言、互换、改目标后重译时已输入/已取到的源文不变、不丢字；上次选定的源/目标语言持久保存，下次打开沿用，目标语言从未选过时按当前键盘语言给初始建议（中文键盘→英文、外语键盘→中文）。源文可用面板内「改源文」迷你键盘编辑拉丁字母文本；中文/日文/韩文源文经组字或选区取得
+- 引擎：ML Kit 端上翻译（com.google.mlkit:translate，端上模型、零密钥、不把文字发往第三方翻译服务）。每个语言对首次使用需联网下载模型，之后离线可用；模型下载失败、该语言对无端上模型、无 Google Play 服务时面板明确报错并提示换语言对（可经英文中转），不假装成功、不编造译文。仓库自带 cedict.tsv 实测只有拼音+词+词频 3 个字段、没有英文释义，所以不拿它拼凑词典释义冒充翻译；长句整句翻译由端上模型逐句处理（上限 2000 字，超长明确提示缩短）。源语言自动检测为脚本粗判（假名→日文、韩文字符→韩文、汉字→中文、拉丁字母按变音符号与常见词粗判英/德），判错可手改语言
+- 高度锁定（真机反馈）：键盘区高度统一钉在九键总高（52dp×高度缩放+5dp 间距，四行）——中文九键/全键、英文、德文、日文、韩文、双拼、五笔、笔画、数字页、符号页构造上同为四行，服务层按 KeyboardGeometry.pinnedAreaHeightDp 显式定高，多语言键盘切换时键盘区域不再抬高、底边不动；快捷翻译面板在加载中/成功/失败/无文本/切换或互换语言的任何状态下只在这一高度内滚动替换内容，打开/关闭不跳高（组字时顶部候选栏也保持原来的两行高）；符号面板同样钉在九键总高（网格行高收紧后在锁定高内滚动）。半屏/全屏手写仍按书写区设计高度（全屏手写按定义是输入法窗口内的大书写区），不在本次锁定清单内
+- 说明：debug 测试构建，未经真机验证（ML Kit 模型首次下载与实际译文、Google Play 服务可用性、各键盘与翻译面板高度是否完全不变，均待真机复测；APK 只打包 arm64-v8a/armeabi-v7a 两种 ABI 的 ML Kit 原生库，x86 模拟器不可直接安装本 APK）
+
+### [0.1.2.9] — 2027-01-02
+
+- New (real-device feedback): the toolbox gains Quick Translation — it previously existed only in the feature list with no toolbox entry at all. Source text comes from the current composition (readable text) first, then the host selection; with neither, the panel says so plainly. The panel can switch the source language (Auto/Chinese/English/Deutsch/日本語/한국어, tap to cycle) and the target language (five languages, tap to cycle), and has a one-tap swap (⇄) button; switching languages, swapping, or re-translating after a target change keeps the entered/fetched source text intact. The last chosen source/target languages persist and are reused next time; a never-chosen target defaults by the current keyboard language (Chinese keyboard → English, foreign keyboard → Chinese). "Edit source" reopens a mini keyboard inside the panel for Latin-script text; Chinese/Japanese/Korean source text is taken from composition or selection
+- Engine: ML Kit on-device translation (com.google.mlkit:translate — on-device models, no key, text is never sent to a third-party translation service). Each language pair downloads its model online on first use and then works offline; model-download failure, a pair with no on-device model, or missing Google Play services are reported explicitly in the panel with a hint to switch pairs (e.g. via English) — never silently faked. The bundled cedict.tsv was verified to hold only pinyin+word+frequency (3 fields, no English glosses), so no dictionary-gloss feature is fabricated from it; sentences are handled by the on-device models (2,000-character cap, with an explicit shorten prompt beyond that). Auto source-language detection is a script heuristic (kana→Japanese, Hangul→Korean, Han→Chinese, Latin script judged English/German by diacritics and common words) and can be overridden manually
+- Height lock (real-device feedback): the keyboard area is pinned to the 9-key total height — Chinese 9-key/full-key, English, German, Japanese, Korean, shuangpin, Wubi, stroke, the numeric page and the symbols page are all four rows by construction, and the service now sets the area height explicitly (KeyboardGeometry.pinnedAreaHeightDp), so switching languages/keyboards no longer raises the keyboard area. The quick-translation panel (loading/success/error/empty, language switches and swaps) only replaces content by scrolling inside that same height, and opening/closing it (including the two-row candidate bar while composing) does not change the window height; the symbols panel is pinned the same way. Half/full-screen handwriting keeps its writing-area heights (full-screen handwriting is by definition a large writing area) and is outside this lock list
+- Note: debug test build, not yet verified on a real device (first model downloads and actual translation quality, Google Play services availability, and all keyboard/panel heights await on-device retesting; the APK bundles ML Kit native libraries for arm64-v8a/armeabi-v7a only, so x86 emulators cannot install it directly)
 
 ### [0.1.2.8] — 2027-01-02
 
@@ -417,7 +432,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.8 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.9 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -452,20 +467,20 @@ Implemented in v1:
 
 Version 1 has one goal: **the author can replace Sogou for daily typing without friction.** Everything else stays on the roadmap and will be built in later phases; nothing is dropped.
 
-Included: Simplified Chinese pinyin full-key and 9-key, English full-key; sentence candidates, expandable candidate bar, long-press pin/demote/delete; fuzzy-pinyin toggles; initial-letter input and pinyin typo tolerance; personal lexicon with learning, deletion, and frequency decay; name/colloquial/professional lexicon strategy as a key acceptance item; importing Sogou lexicon and phrases from text; well-defined composing lifecycle; cursor gestures, number row, long-press symbols, Chinese punctuation. Basic in-typing switching among Chinese, English, German (QWERTZ, long-press ä/ö/ü/ß), Japanese (romaji to kana with basic kanji conversion), and Korean (Dubeolsik composition), remembered per app. Common phrases beside clipboard history with pinning, sensitive-content filtering, and auto-expiry; emoji entry beside phrases. Toolbox v1: keyboard adjustment (height, font size), raise mode, key feedback, one-hand keyboard, night mode, Traditional Chinese toggle, built-in skins, customizable toolbar, help & feedback, and More Settings last. Fully offline core input; no learning in sensitive fields; incognito toggle; one-tap clearing of learned data; export/import backup; first-run enablement guide; basic TalkBack support and gesture-conflict handling.
+Included: Simplified Chinese pinyin full-key and 9-key, English full-key; sentence candidates, expandable candidate bar, long-press pin/demote/delete; fuzzy-pinyin toggles; initial-letter input and pinyin typo tolerance; personal lexicon with learning, deletion, and frequency decay; name/colloquial/professional lexicon strategy as a key acceptance item; importing Sogou lexicon and phrases from text; well-defined composing lifecycle; cursor gestures, number row, long-press symbols, Chinese punctuation. Basic in-typing switching among Chinese, English, German (QWERTZ, long-press ä/ö/ü/ß), Japanese (romaji to kana with basic kanji conversion), and Korean (Dubeolsik composition), remembered per app. Common phrases beside clipboard history with pinning, sensitive-content filtering, and auto-expiry; emoji entry beside phrases. Toolbox v1: quick translation (on-device ML Kit, Chinese/English/German/Japanese/Korean), keyboard adjustment (height, font size), raise mode, key feedback, one-hand keyboard, night mode, Traditional Chinese toggle, built-in skins, customizable toolbar, help & feedback, and More Settings last. Fully offline core input; no learning in sensitive fields; incognito toggle; one-tap clearing of learned data; export/import backup; first-run enablement guide; basic TalkBack support and gesture-conflict handling.
 
-Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick translation, floating/game/mechanical keyboards, voice input, French/Spanish, Zhuyin/Cantonese schemes, downloadable language packs, RTL languages, and multi-device sync.
+Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, floating/game/mechanical keyboards, voice input, French/Spanish, Zhuyin/Cantonese schemes, downloadable language packs, RTL languages, and multi-device sync.
 
 ## 🗺 Roadmap
 
-- **Phase 2:** shuangpin (Xiaohe, Ziranma, etc.), stroke input, half-screen handwriting, swipe and swipe-up input, quick translation, floating keyboard, game keyboard, mechanical keyboard, voice input, custom backgrounds and layouts.
+- **Phase 2:** shuangpin (Xiaohe, Ziranma, etc.), stroke input, half-screen handwriting, swipe and swipe-up input, floating keyboard, game keyboard, mechanical keyboard, voice input, custom backgrounds and layouts.
 - **Phase 3:** Wubi, full-screen handwriting, Traditional Chinese schemes (Zhuyin, Cangjie, Cantonese pinyin), French, Spanish, and per-language localization acceptance.
 - **Phase 4:** downloadable language packs with incremental updates and rollback, RTL/BiDi, foldable and tablet layouts, split keyboard, external keyboard mapping, autofill integration, Direct Boot fallback, optional encrypted sync.
 - **Throughout:** lexicon license auditing, pseudo-localization testing, per-language minimum acceptance checklists, engine/language-pack compatibility matrix, local diagnostics export.
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.8 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.9 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -485,16 +500,16 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.8):
+Verified against the actual code (0.1.2.9):
 
-- **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
+- **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected); `INTERNET` (only to download an ML Kit on-device language model the first time a language pair is used in quick translation; core typing never uses the network).
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
 - **Data collection:** no analytics or advertising SDKs.
 - **Local storage:** personal lexicon, phrases, clipboard history, and settings in the app-private directory.
 - **Data deletion:** in-app controls to clear learned data, clipboard history, and all local data.
 - **Privacy policy:** no standalone privacy policy page yet; to be added before release.
 
-**Third-Party Services & Data Flow:** voice recognition is a device system service (see above); no other third-party services are integrated.
+**Third-Party Services & Data Flow:** voice recognition is a device system service (see above); quick translation uses Google's ML Kit on-device engine — translations are produced on the device and text is not sent to a third-party translation service, but each language pair needs a one-time online download of its language model from Google servers (offline afterwards; on devices without Google Play services, or for pairs with no on-device model, the download fails and the panel says so explicitly).
 
 ## ⌨️ Gestures / Shortcuts
 
@@ -506,7 +521,7 @@ Verified against the actual code (0.1.2.8):
 
 ## 🛠 Tech Stack
 
-Native Android (Kotlin 2.0.21), InputMethodService, programmatic Views (no Compose/AndroidX). Custom DP-segmentation pinyin engine with an offline lexicon; data sources and licenses in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). Build: Gradle 8.9 + Android Gradle Plugin 8.7.3, compileSdk/targetSdk 35, minSdk 35.
+Native Android (Kotlin 2.0.21), InputMethodService, programmatic Views (no Compose; AndroidX enabled only for ML Kit). Custom DP-segmentation pinyin engine with an offline lexicon; data sources and licenses in [docs/DATA_SOURCES.md](docs/DATA_SOURCES.md). Build: Gradle 8.9 + Android Gradle Plugin 8.7.3, compileSdk/targetSdk 35, minSdk 35.
 
 ## 💻 Local Development
 

@@ -53,4 +53,34 @@ object KeyboardGeometry {
     fun symbolGridHeightDp(scale: Float): Float =
         (nineTotalDp(scale) - SYMBOL_TABS_DP - (KEY_HEIGHT_DP * scale + GAP_DP))
             .coerceAtLeast(KEY_HEIGHT_DP * scale)
+
+    /**
+     * 键盘区高度锁定口径（纯逻辑）：返回非 null 时服务层把键盘区钉成该高，
+     * 切换布局时键盘区域不抬高、底边不动。
+     *
+     * - NONE（无面板）：中文九键/全键、英文、德文、日文、韩文、双拼、五笔、
+     *   笔画、数字页、符号页——构造上都是四行高，统一为九键总高
+     *   （符号页是否打开不改变总高）；
+     * - TRANSLATE（快捷翻译面板）：恒为九键总高，面板内部滚动，加载中/成功/
+     *   失败/无文本/切换语言等任何状态都不撑高；
+     * - SYMBOLS（符号面板）：同为九键总高（面板内网格滚动）；
+     * - 其余面板（工具箱/常用语/表情/语言选择/键盘选择/语音/调节等）：null，
+     *   保持各自既有高度（调节面板下方还要露真键盘预览）；
+     * - 手写半屏/全屏：null。全屏手写按定义是输入法窗口内的大书写区，
+     *   半屏为书写区+候选条+底行，均不在本次锁定清单内。
+     */
+    fun pinnedAreaHeightDp(
+        panelName: String,
+        symbolsPage: Boolean,
+        handwriting: Boolean,
+        scale: Float
+    ): Float? = when {
+        panelName == "TRANSLATE" || panelName == "SYMBOLS" -> nineTotalDp(scale)
+        panelName != "NONE" -> null
+        handwriting -> null
+        else -> nineTotalDp(scale)
+    }
+
+    /** 快捷翻译面板高度：恒等于九键总高。 */
+    fun translatePanelHeightDp(scale: Float): Float = nineTotalDp(scale)
 }

@@ -6,6 +6,8 @@
     <!-- 语音输入：只在用户点按/长按空格触发语音时使用系统识别服务，
          核心打字不申请网络权限、完全离线。 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 快捷翻译首次使用某个语言对时下载 ML Kit 端上语言模型需要联网（模型下载完成后离线可用）；核心打字不联网。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:dataExtractionRules="@xml/data_extraction_rules"

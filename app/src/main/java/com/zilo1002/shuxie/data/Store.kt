@@ -25,6 +25,8 @@ data class Settings(
     var incognito: Boolean = false,
     var rememberLangPerApp: Boolean = true,
     var enSpellMode: Boolean = true, // 外文键盘拼写模式：开出候选，关直接上屏
+    var translateSourceLang: String = "auto", // 快捷翻译源语言：auto 或 zh/en/de/ja/ko
+    var translateTargetLang: String = "", // 快捷翻译目标语言代码；空=未选过，首开按当前键盘语言给建议
     var fuzzy: FuzzySettings = FuzzySettings(),
     var toolbarItems: List<String> = DEFAULT_TOOLBAR,
     var customBg: Int = 0, // 自定义皮肤四色（ARGB），0 = 未自定义走预设皮肤
@@ -107,6 +109,10 @@ class Store(context: Context) : PersonalAdjuster {
         s.incognito = prefs.getBoolean("incognito", false)
         s.rememberLangPerApp = prefs.getBoolean("rememberlang", true)
         s.enSpellMode = prefs.getBoolean("enspell", true)
+        s.translateSourceLang = prefs.getString("tr_src", "auto")
+            ?.takeIf { it == "auto" || Lang.entries.any { l -> l.code == it } } ?: "auto"
+        s.translateTargetLang = prefs.getString("tr_tgt", "")
+            ?.takeIf { code -> Lang.entries.any { l -> l.code == code } } ?: ""
         s.fuzzy = FuzzySettings(
             zhZ = prefs.getBoolean("fz_zhz", false),
             chC = prefs.getBoolean("fz_chc", false),
@@ -164,6 +170,8 @@ class Store(context: Context) : PersonalAdjuster {
             .putBoolean("incognito", s.incognito)
             .putBoolean("rememberlang", s.rememberLangPerApp)
             .putBoolean("enspell", s.enSpellMode)
+            .putString("tr_src", s.translateSourceLang)
+            .putString("tr_tgt", s.translateTargetLang)
             .putBoolean("fz_zhz", s.fuzzy.zhZ)
             .putBoolean("fz_chc", s.fuzzy.chC)
             .putBoolean("fz_shs", s.fuzzy.shS)

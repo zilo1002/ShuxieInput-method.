@@ -28,8 +28,20 @@ android {
         applicationId = "com.zilo1002.shuxie"
         minSdk = 35
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.1.2.8"
+        versionCode = 21
+        versionName = "0.1.2.9"
+        // ML Kit 翻译原生库按 ABI 打包：只留真机 arm 两种 ABI（x86 模拟器不打包），
+        // 避免四 ABI 全量把 APK 撑到 77MB。
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // 原生库压缩进 APK、安装时解压：APK 体积近半，运行走解压后的库文件。
+            useLegacyPackaging = true
+        }
     }
 
     sourceSets {
@@ -64,5 +76,6 @@ tasks.named("preBuild") {
 }
 
 dependencies {
+    implementation("com.google.mlkit:translate:17.0.3")
     testImplementation("junit:junit:4.13.2")
 }

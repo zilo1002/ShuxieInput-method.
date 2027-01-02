@@ -15,7 +15,7 @@ object DropdownLogic {
 
     /** 工具箱下拉的项目顺序，「更多设置」必须在最后。 */
     val TOOLBOX_LABELS = listOf(
-        "键盘调节", "抬高", "按键反馈", "单手", "夜间", "繁体",
+        "键盘调节", "快捷翻译", "抬高", "按键反馈", "单手", "夜间", "繁体",
         "皮肤", "自定义皮肤", "定制工具栏", "帮助与反馈", "更多设置"
     )
 
@@ -40,13 +40,17 @@ object DropdownLogic {
     fun barState(panel: String, hasCandidates: Boolean, hasComposing: Boolean): BarState {
         val composing = hasCandidates || hasComposing
         val candidatesPanel = panel == "CANDIDATES"
-        val showCandidateBar = composing && (panel == "NONE" || candidatesPanel)
+        // 快捷翻译面板打开期间保留组字时的候选栏（两行高）：与打开前一致，
+        // 开/关面板时窗口总高不跳；无组字时候选栏单行高与工具栏同高。
+        val showCandidateBar = composing &&
+            (panel == "NONE" || candidatesPanel || panel == "TRANSLATE")
         return BarState(
             showCandidateBar = showCandidateBar,
             showToolbar = !showCandidateBar,
             toolboxVisible = true,
             expandLabel = when {
                 candidatesPanel -> "收起"
+                panel == "TRANSLATE" -> null
                 showCandidateBar && hasCandidates -> "展开"
                 else -> null
             },
