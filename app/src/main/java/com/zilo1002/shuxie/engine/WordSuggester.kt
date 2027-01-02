@@ -36,6 +36,20 @@ class WordSuggester private constructor(private val words: List<Pair<String, Lon
     }
 }
 
+/**
+ * 外文键盘拼写模式（纯逻辑，可单元测试）：开 = 打字母先组字、出拼写
+ * 候选/补全，点候选或空格上屏；关 = 字母直接上屏，不组字、不出候选。
+ * 宿主声明了不建议候选（密码框等）时，无论开关都不出候选。
+ */
+object ForeignSpell {
+    /** 关：字母直接上屏。 */
+    fun directCommit(spellOn: Boolean): Boolean = !spellOn
+
+    /** 开且宿主允许建议时才出拼写候选。 */
+    fun shouldSuggest(spellOn: Boolean, noSuggestions: Boolean): Boolean =
+        spellOn && !noSuggestions
+}
+
 /** 简体 -> 繁体（字级映射，数据来源 OpenCC，Apache-2.0）。 */
 class S2T private constructor(private val map: Map<Char, Char>) {
     fun convert(text: String): String =

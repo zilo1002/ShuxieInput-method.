@@ -44,7 +44,26 @@ object StrokeDict {
     }
 
     fun query(buffer: String): List<String> {
-        if (buffer.isEmpty() || entries.isEmpty()) return emptyList()
+        if (entries.isEmpty()) return emptyList()
+        // 分词隔断 '：两段分别查再拼接成词（长按清空键插入），
+        // 如 25'34 出「中国」类两字组合；无隔断时是原来的单字模糊查询。
+        if (buffer.contains('\'')) {
+            val parts = buffer.split('\'').filter { it.isNotEmpty() }
+            if (parts.size >= 2) {
+                val head = querySingle(parts[0]).take(3)
+                val tail = querySingle(parts[1]).take(3)
+                val combos = ArrayList<String>()
+                for (h in head) for (tl in tail) combos += h + tl
+                val rest = (head + tail).filter { it !in combos }
+                return (combos + rest).take(80)
+            }
+            return querySingle(parts.firstOrNull() ?: "")
+        }
+        return querySingle(buffer)
+    }
+
+    private fun querySingle(buffer: String): List<String> {
+        if (buffer.isEmpty()) return emptyList()
         data class Scored(val ch: String, val score: Double)
         val out = ArrayList<Scored>()
         entries.forEachIndexed { idx, e ->

@@ -24,6 +24,7 @@ data class Settings(
     var vibrate: Boolean = true,
     var incognito: Boolean = false,
     var rememberLangPerApp: Boolean = true,
+    var enSpellMode: Boolean = true, // 外文键盘拼写模式：开出候选，关直接上屏
     var fuzzy: FuzzySettings = FuzzySettings(),
     var toolbarItems: List<String> = DEFAULT_TOOLBAR,
     var customBg: Int = 0, // 自定义皮肤四色（ARGB），0 = 未自定义走预设皮肤
@@ -92,6 +93,7 @@ class Store(context: Context) : PersonalAdjuster {
         s.vibrate = prefs.getBoolean("vibrate", true)
         s.incognito = prefs.getBoolean("incognito", false)
         s.rememberLangPerApp = prefs.getBoolean("rememberlang", true)
+        s.enSpellMode = prefs.getBoolean("enspell", true)
         s.fuzzy = FuzzySettings(
             zhZ = prefs.getBoolean("fz_zhz", false),
             chC = prefs.getBoolean("fz_chc", false),
@@ -144,6 +146,7 @@ class Store(context: Context) : PersonalAdjuster {
             .putBoolean("vibrate", s.vibrate)
             .putBoolean("incognito", s.incognito)
             .putBoolean("rememberlang", s.rememberLangPerApp)
+            .putBoolean("enspell", s.enSpellMode)
             .putBoolean("fz_zhz", s.fuzzy.zhZ)
             .putBoolean("fz_chc", s.fuzzy.chC)
             .putBoolean("fz_shs", s.fuzzy.shS)

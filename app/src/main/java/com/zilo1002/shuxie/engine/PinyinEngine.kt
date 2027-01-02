@@ -69,9 +69,39 @@ class PinyinEngine(
         digits: String,
         locked: List<String> = emptyList(),
         candidates: List<Candidate> = emptyList(),
-        separators: Set<Int> = emptySet()
+        separators: Set<Int> = emptySet(),
+        editStart: Int = -1,
+        editEnd: Int = -1
     ): List<T9DisplayPart> {
         if (digits.isEmpty()) return emptyList()
+        // 点段修改中：按被编辑段的边界钉住切分——锁定段只保留完全在编辑段
+        // 之前的，前段与后段各自独立切分，编辑段独占一段；不跟随首选候选
+        // 重排。否则每次按键后按新首选重切会移动该段起止位置，替换落到
+        // 错误数字上、尾巴拼音被改写或丢失（长句实机复现的根因之一）。
+        if (editStart >= 0) {
+            val es = editStart.coerceIn(0, digits.length)
+            val ee = editEnd.coerceIn(es, digits.length)
+            val effLocked = ArrayList<String>()
+            var acc = 0
+            for (syl in locked) {
+                val cl = Lexicon.t9Code(syl).length
+                if (acc + cl > es) break
+                effLocked += syl
+                acc += cl
+            }
+            val parts = ArrayList<T9DisplayPart>()
+            effLocked.forEach {
+                parts += T9DisplayPart(it, true, Lexicon.t9Code(it).length)
+            }
+            if (es > acc) parts += t9FallbackParts(digits.substring(acc, es))
+            if (ee > es) {
+                val segText = t9FallbackParts(digits.substring(es, ee))
+                    .joinToString("'") { it.text }
+                parts += T9DisplayPart(segText, false, ee - es)
+            }
+            if (digits.length > ee) parts += t9FallbackParts(digits.substring(ee))
+            return parts
+        }
         val lockedParts = locked.map { T9DisplayPart(it, true, it.length) }
         val lockedLen = T9Filter.lockedCodeLength(locked).coerceAtMost(digits.length)
         val remaining = digits.drop(lockedLen)
@@ -157,8 +187,10 @@ class PinyinEngine(
         digits: String,
         locked: List<String> = emptyList(),
         candidates: List<Candidate> = emptyList(),
-        separators: Set<Int> = emptySet()
-    ): String = t9DisplayParts(digits, locked, candidates, separators)
+        separators: Set<Int> = emptySet(),
+        editStart: Int = -1,
+        editEnd: Int = -1
+    ): String = t9DisplayParts(digits, locked, candidates, separators, editStart, editEnd)
         .joinToString("'") { it.text }
 
     fun segment(input: String): Segmentation {
@@ -650,11 +682,14 @@ class PinyinEngine(
         if (digits.isEmpty() || digits.any { it !in '2'..'9' }) return emptyList()
         // 分词键的隔断优先：按段组合候选
         val validSeparators = separators.filter { it in 1 until digits.length }.toSet()
+        if (lockedSyllables.isNotEmpty()) {
+            // 锁定与分词隔断并存时锁定优先：旧路径先走分词会把锁定整段丢弃、
+            // 拿剩余数字从头重解，尾巴拼音被改写。隔断位置交给锁定路径处理
+            // （锁定段内的作废，其余只作用于锁定后的尾巴）。
+            return t9LockedCandidates(digits, lockedSyllables, limit, validSeparators)
+        }
         if (validSeparators.isNotEmpty()) {
             return t9SeparatedCandidates(digits, validSeparators, limit)
-        }
-        if (lockedSyllables.isNotEmpty()) {
-            return t9LockedCandidates(digits, lockedSyllables, limit)
         }
         val pool = LinkedHashMap<String, Candidate>()
         fun offer(word: String, consumed: Int, baseScore: Double, pinyin: String) {
@@ -737,6 +772,12 @@ class PinyinEngine(
             demoteCompletions(pool.values, digits.length)
                 .sortedByDescending { it.score }
         ).take(limit)
+        // 常规路径全空（如锁定/选词后剩下的尾巴数字切不出整词）：
+        // 按显示切分（允许单字母音节）逐段组词兜底，不让尾巴只剩原始数字。
+        if (ranked.isEmpty()) {
+            val fb = t9FallbackSegmentCandidates(digits, validSeparators)
+            if (fb.isNotEmpty()) return fb.take(limit)
+        }
         // 数字串对应单音节时，该码全部单字可达（生僻字在展开候选后段）
         val singles = lexicon.singleCharsByT9(digits)
         if (singles.isNotEmpty()) {
@@ -756,7 +797,8 @@ class PinyinEngine(
     fun t9LockedCandidates(
         digits: String,
         locked: List<String>,
-        limit: Int = 60
+        limit: Int = 60,
+        separators: Set<Int> = emptySet()
     ): List<Candidate> {
         val prefix = locked.joinToString("")
         val pool = LinkedHashMap<String, Candidate>()
@@ -806,6 +848,36 @@ class PinyinEngine(
                 if (lockedLen >= digits.length) digits.length else lockedLen,
                 combo.score, prefix
             )
+        }
+        // 锁定段 + 尾巴组合：锁定只定第一段的读音，后面已打的数字仍要出候选。
+        // 旧逻辑只有「整词拼音以锁定音节开头」的词能进来——锁定 pin 后
+        // qing'xie'mo'shi 的尾巴（494366744）拼不上任何整词，候选只剩单字、
+        // 尾巴看起来被吃掉（视频复现）。现锁定段组合 × 尾巴自身候选拼接，
+        // 尾巴数字原样保留并继续组字。
+        val lockedLenAll = T9Filter.lockedCodeLength(locked)
+        val remainingDigits = digits.drop(lockedLenAll.coerceAtMost(digits.length))
+        if (remainingDigits.isNotEmpty()) {
+            val tailSeps = separators
+                .filter { it > lockedLenAll && it < digits.length }
+                .map { it - lockedLenAll }.toSet()
+            var tailCands = if (tailSeps.isNotEmpty()) {
+                t9SeparatedCandidates(remainingDigits, tailSeps, 30)
+            } else {
+                t9Candidates(remainingDigits, 30)
+            }
+            if (tailCands.isEmpty()) {
+                tailCands = t9FallbackSegmentCandidates(remainingDigits, tailSeps)
+            }
+            for (combo in lockedSegmentCombos(locked).take(6)) {
+                for (tail in tailCands.take(12)) {
+                    offer(
+                        combo.word + tail.word,
+                        lockedLenAll + tail.consumed,
+                        combo.score + tail.score,
+                        prefix + tail.pinyin
+                    )
+                }
+            }
         }
         // 首锁定音节单字也可选（分段选字，剩余数字继续组字）；
         // 锁定全部音节时同样要有单字（bi/ci 锁定后只有词组是旧问题）
@@ -873,6 +945,50 @@ class PinyinEngine(
                 sentenceScore(path.score, path.words.size) + 4.0 - idx * 1.2,
                 locked.joinToString("")
             )
+        }
+    }
+
+    /**
+     * 尾巴数字兜底组词：按显示切分（t9FallbackParts，允许单字母音节和
+     * 切不出的原始数字尾段）逐段取词组合。常规候选路径对某些剩余数字
+     * 全空（如 pin 锁走 qing 前三位后剩下的 494366744，段首拼不出两字母
+     * 音节），词组就断在这里；这里保证只要数字本身还在，就有能拼上
+     * 的候选、尾巴不会只剩一串数字。
+     */
+    private fun t9FallbackSegmentCandidates(
+        digits: String,
+        separators: Set<Int> = emptySet()
+    ): List<Candidate> {
+        if (digits.isEmpty()) return emptyList()
+        val validSeps = separators.filter { it in 1 until digits.length }.sorted()
+        val bounds = listOf(0) + validSeps + listOf(digits.length)
+        val pieces = bounds.zipWithNext().flatMap { (a, b) ->
+            t9FallbackParts(digits.substring(a, b))
+        }
+        if (pieces.isEmpty()) return emptyList()
+        var combos = listOf("" to 0.0)
+        for (part in pieces) {
+            val exact = lexicon.exact(part.text).take(6)
+            var options = exact.map { it.word to segmentScore(it) }
+            if (options.isEmpty()) {
+                val singles = lexicon.singleChars(part.text).take(6)
+                options = if (singles.isNotEmpty()) {
+                    singles.map { it.word to Lexicon.score(it.freq) }
+                } else {
+                    // 切不出的原始数字段：段文本本身占位，不丢弃整串
+                    listOf(part.text to -20.0)
+                }
+            }
+            combos = combos.flatMap { (word, score) ->
+                options.map { (w, s) -> (word + w) to (score + s) }
+            }.sortedByDescending { it.second }.take(24)
+            if (combos.isEmpty()) return emptyList()
+        }
+        val pinyinText = pieces
+            .filter { part -> part.text.any { it in 'a'..'z' } }
+            .joinToString("") { it.text }
+        return combos.mapIndexed { idx, (word, score) ->
+            Candidate(word, digits.length, score - 4.0 - idx * 0.5, pinyinText)
         }
     }
 
@@ -1147,6 +1263,36 @@ object T9Filter {
     /** 点选音节：追加锁定；若点的正是已锁定的最后一个音节则解除它（再点一次取消）。 */
     fun toggleLock(locked: List<String>, syllable: String): List<String> =
         if (locked.lastOrNull() == syllable) locked.dropLast(1) else locked + syllable
+
+    /**
+     * [syllable] 能否锁定当前段：它的九键码必须正好是锁定位置后的数字前缀。
+     * 左列选项本来按剩余数字过滤，但点选发生时组字可能已变（段编辑中、
+     * 退格后），对不上就拒绝——不许拿别段的音节顶替当前段、把尾巴数字
+     * 错位成另一段的剩余。
+     */
+    fun canLock(digits: String, locked: List<String>, syllable: String): Boolean {
+        val at = lockedCodeLength(locked)
+        val code = Lexicon.t9Code(syllable)
+        return at + code.length <= digits.length && digits.startsWith(code, at)
+    }
+
+    /**
+     * 点段修改开始/进行时修剪锁定：只保留完全落在编辑段 [editStart] 之前的
+     * 锁定音节；编辑段内或其后的锁定随编辑作废（它们的数字位置已变）。
+     * 旧逻辑在段内打第一个字时把全部锁定与隔断一并清空，前面锁好的段
+     * 和尾巴的锁定段落全丢（长句尾部被破坏的来源之一）。
+     */
+    fun pruneForEdit(locked: List<String>, editStart: Int): List<String> {
+        val out = ArrayList<String>()
+        var acc = 0
+        for (syl in locked) {
+            val len = Lexicon.t9Code(syl).length
+            if (acc + len > editStart) break
+            out += syl
+            acc += len
+        }
+        return out
+    }
 }
 
 /**
@@ -1165,6 +1311,24 @@ object SeparatorInput {
     /** 数字变短后，超出范围的隔断作废。 */
     fun pruneNine(separators: Set<Int>, digitsLength: Int): Set<Int> =
         separators.filter { it in 1 until digitsLength }.toSet()
+
+    /**
+     * 区间 [start, end) 被换成长度差为 [delta] 的新串后，把隔断位置跟着挪：
+     * 段首及之前的隔断不动；段尾及之后的隔断整体平移 delta；落在段内的
+     * 隔断随被替换内容作废。点段修改改中间一段时，尾巴的隔断必须保留。
+     */
+    fun adjustForReplacement(
+        separators: Set<Int>,
+        start: Int,
+        end: Int,
+        delta: Int
+    ): Set<Int> = separators.mapNotNull { pos ->
+        when {
+            pos <= start -> pos
+            pos >= end -> pos + delta
+            else -> null
+        }
+    }.toSet()
 }
 
 /**
@@ -1176,18 +1340,28 @@ object SeparatorInput {
 object ComposingEdit {
     data class Segment(val start: Int, val end: Int, val text: String)
 
-    /** 按音节长度把 composing 切成可点选的段。 */
+    /**
+     * 按音节长度把 composing 切成可点选的段。
+     * composing 里若有分词键插入的字面 ' 隔断（全键 xi'an），音节按不带
+     * 隔断的文本给，映射时跳过隔断字符本身——旧逻辑把 ' 算进前一段的
+     * 长度，从第二段起区间整体错位，点改中间段会连隔断和尾巴一起改坏。
+     */
     fun segments(composing: String, syllables: List<String>): List<Segment> {
         val out = ArrayList<Segment>()
         var pos = 0
         for (syl in syllables) {
+            if (pos >= composing.length) break
+            if (composing[pos] == '\'') pos++
             if (pos >= composing.length) break
             val end = minOf(composing.length, pos + syl.length)
             out += Segment(pos, end, composing.substring(pos, end))
             pos = end
         }
         if (pos < composing.length) {
-            out += Segment(pos, composing.length, composing.substring(pos))
+            val start = if (composing[pos] == '\'') pos + 1 else pos
+            if (start < composing.length) {
+                out += Segment(start, composing.length, composing.substring(start))
+            }
         }
         return out
     }

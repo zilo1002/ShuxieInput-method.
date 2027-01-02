@@ -4,7 +4,7 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> 当前状态：第一版 0.1.2.4 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
+> 当前状态：第一版 0.1.2.5 测试构建已完成（debug APK，未上架、未发 Release）。下文「第一版范围」中列出的功能已实现并通过单元测试与打包验证，尚未经真机验证；路线图功能仍为规划。
 
 ## 📑 目录
 
@@ -107,7 +107,7 @@
 
 ## 📲 下载与安装
 
-暂无正式发布。0.1.2.4 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
+暂无正式发布。0.1.2.5 为 debug 测试构建，验证稳定后将在本仓库 Releases 提供 APK；也可按下方本地开发说明自行构建。
 
 ## 📱 系统要求
 
@@ -132,7 +132,7 @@
 
 ## 🔒 隐私与权限
 
-按实际代码核实（0.1.2.4）：
+按实际代码核实（0.1.2.5）：
 
 - **申请的权限：** `VIBRATE`（按键振动，普通权限）；`RECORD_AUDIO`（麦克风，只在用户长按空格或点工具栏 🎤 触发语音输入时检查/申请，拒绝时语音不可用、打字不受影响）。核心打字不申请网络权限。
 - **数据处理：** 核心输入、词库与学习记录纯本地处理、完全离线。语音输入走安卓系统 SpeechRecognizer 识别服务，优先离线（EXTRA_PREFER_OFFLINE）；是否真离线取决于设备上的识别服务，可能联网——语音不承诺全离线。
@@ -187,7 +187,16 @@ ShuxieInput-method./
 
 ## 📜 版本历史
 
-版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.4 的下一版是 0.1.2.5）。
+版本号规则：四位版本号（如 0.1.1.1），每一位逢 10 进 1（0.1.2.5 的下一版是 0.1.2.6）。
+
+### [0.1.2.5] — 2027-01-02
+
+- 重做：笔画键盘按深色参考图改成与九键同骨架同高度的网格——左列高键 ，。？！，右列 删除/重输/回车（回车占两行），底行 符/123/空格（带 0·语音小字）/中英；中间笔画键按图位置：第一行 1一、2丨、3丿，第二行 4丶、5折（折笔形字形，不用注音符号字形）、6通配，第三行 7分词、8:、9;（8/9 为标点键，点按先选首选候选再上标点，与九键标点列一致）。键角小数字、主字居中大字；通配是真通配（任意一笔）、分词是真隔断（两段笔画分别查字再拼组合词），颜色走皮肤 token 不写死深色
+- 新增：拼音打字时点组字区的某一段拼音即可只改该段（九键与全键都可用）——点段进入编辑，打字/退格只改这一段的字母或数字，前面已锁/已选的段和后面未打完的拼音原样保留；选词上屏、点左列选音节、切走时退出该段编辑；只有一段时点选不替换首字，与正常续打一致
+- 新增：外文（英文/德文）键盘在底行逗号键正上方加「拼写」键（小字标开/关），长按切换拼写模式（点按只提示不误触），开 = 打字母出拼写候选/补全点选上屏，关 = 字母直接上屏不出候选，选择持久保存；第三行字母略缩宽，整行总权与高度不变。英文只有全键一种键盘，这个键在全键上
+- 修复（长句视频复现）：长串（如 qing'xie'mo'shi）里点左列锁 pin 后，尾巴数字（494366744）没有任何候选能拼上、看起来拼音被破坏——根因是锁定候选只接受「整词拼音以锁定音节开头」的词，尾巴只能靠整词匹配。现在锁定段组合与尾巴自身候选拼接，尾巴原样保留并继续组字；锁定与分词隔断并存时锁定优先（旧路径会把锁定丢掉从头重解尾巴）；点段编辑旧逻辑在段内打字时把全部锁定与隔断一并清空——改为只解除与编辑段重叠的锁定、隔断按长度差平移，段后内容不动；九键段内追加曾把段的显示拼音拼进数字串（点选后先退格再打字时候选全灭）——改为按 composing 里该段当前数字追加；全键分词隔断 xi'an 的段区间错位（隔断算进前一段长度）——映射时跳过字面隔断
+- 修复：左列拼音列——删掉「全部」项（开头显示的本来就是全部匹配，不留假切换；解除锁定改为点已锁的最后一个音节再点一次，逐个解除，或退格进锁定段自动解除重叠部分）；显示顺序按音节字母长度从长到短（最长在最上面、单字母排最下，如 a/o/e），同长度按词频、再字母序，不按已打位数重排；滚动恢复改为按锁定内容判定，同内容续打原样恢复滚动（含顶部 0 位），只有用户点选/解除改变锁定时才滚到当前音节。左列点选同时校验音节码与当前数字对得上，对不上的旧列项点了不生效；中段选拼音只作用于当前段，后面的拼音与候选原样保留（回归测试断言无全部项、长度降序、单字母在末、长句尾巴不变）
+- 说明：debug 测试构建，未经真机验证（笔画新布局、点段修改、拼写模式、长句尾巴均待真机复测）
 
 ### [0.1.2.4] — 2027-01-02
 
@@ -383,7 +392,7 @@ An Android Chinese pinyin input method built first for its author's own typing: 
 
 ![Platform](https://img.shields.io/badge/Platform-Android-3DDC84) ![License](https://img.shields.io/badge/License-Apache--2.0-blue) ![Status](https://img.shields.io/badge/Status-WIP-F5A623)
 
-> Status: version 0.1.2.4 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
+> Status: version 0.1.2.5 test build completed (debug APK, not released). Features in the Version 1 scope below are implemented and verified by unit tests and packaging; not yet verified on a real device. Roadmap items remain planned.
 
 ## Table of Contents
 
@@ -431,7 +440,7 @@ Explicitly later: shuangpin, stroke, Wubi, handwriting, swipe typing, quick tran
 
 ## 📲 Download & Installation
 
-No formal release yet. 0.1.2.4 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
+No formal release yet. 0.1.2.5 is a debug test build; an APK will be published in Releases after on-device verification. You can also build it locally as described below.
 
 ## 📱 System Requirements
 
@@ -451,7 +460,7 @@ Expected flow after v1 ships: install the APK, follow the guide to enable Shuxie
 
 ## 🔒 Privacy & Permissions
 
-Verified against the actual code (0.1.2.4):
+Verified against the actual code (0.1.2.5):
 
 - **Permissions requested:** `VIBRATE` (key feedback, normal permission); `RECORD_AUDIO` (microphone, checked/requested only when the user long-presses space or taps the toolbar 🎤 for voice input; if denied, voice is unavailable and typing is unaffected). Core typing requests no network permission.
 - **Data processing:** core input, lexicon, and learning are local-only and fully offline. Voice input uses the Android system SpeechRecognizer service with offline preferred (EXTRA_PREFER_OFFLINE); whether it is truly offline depends on the device's recognition service and it may use the network — voice is not promised to be fully offline.
@@ -506,7 +515,16 @@ ShuxieInput-method./
 
 ## 📜 Version History
 
-Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.4 is 0.1.2.5).
+Versioning: four-part version numbers (e.g. 0.1.1.1); each part carries at 10 (the version after 0.1.2.5 is 0.1.2.6).
+
+### [0.1.2.5] — 2027-01-02
+
+- Redone: the Stroke keyboard now follows the dark reference layout with the same skeleton and height as the nine-key grid — tall left column ，。？！, right column 删除/重输/回车 (Enter spans two rows), bottom row 符/123/空格 (with the 0·语音 hint)/中英. Stroke keys sit where the reference puts them: row 1 = 1一、2丨、3丿， row 2 = 4丶、5折 (fold-stroke glyph, not a zhuyin-shaped character), 6通配， row 3 = 7分词、8:、9; (8/9 are punctuation keys — tap picks the top candidate first, then the punctuation, matching the nine-key punctuation column). Small corner numbers, big centered glyphs; 通配 is a real any-stroke wildcard and 分词 a real separator (the two stroke segments are looked up separately and combined). Colors come from the skin tokens, not hardcoded dark
+- Added: while composing pinyin, tap any segment in the composing row to edit only that segment (nine-key and full-key) — typing/backspacing changes just that segment's letters or digits; locked/previously picked segments before it and unfinished pinyin after it stay untouched. Picking a candidate, tapping the left syllable column, or switching away exits segment editing; with a single segment the first key appends instead of replacing, same as normal typing
+- Added: the foreign (English/German) keyboard gets a 拼写 key directly above the bottom-row comma key (small 开/关 state label); long-press toggles spelling mode (a tap only shows a hint, so it can't be triggered by accident) — on = letters compose and offer spelling candidates/completions to pick, off = letters commit directly with no candidates. The choice persists; the third letter row narrows slightly so the row total and keyboard height are unchanged. English has only the full keyboard, so the key lives there
+- Fixed (reproduced from the long-sentence video): in a long string (e.g. qing'xie'mo'shi) locking pin in the left column left the tail digits (494366744) with no candidate able to attach, so the tail pinyin looked destroyed — locked candidates only accepted whole words starting with the locked syllable. Locked-segment combinations now join with the tail's own candidates, so the tail survives and keeps composing; when a lock and a 分词 separator coexist the lock wins (the old path discarded the lock and re-parsed the tail from scratch); segment editing used to clear ALL locks and separators on the first typed character — now only locks overlapping the edited segment are dropped and separators shift by the length delta, leaving everything after the segment untouched; nine-key segment appending once spliced the segment's display pinyin into the digit string (tap a segment, backspace, then type and candidates vanished) — appending now uses the segment's current digits from composing; full-key segment ranges for xi'an were shifted by the literal separator — mapping now skips it
+- Fixed: the left syllable column — the 全部 (All) item is removed (the column already shows every match from the start, so no fake switch; unlock by tapping the last locked syllable once more to drop locks one by one, or backspace into a locked segment to release the overlap). Display order is by syllable letter length, longest first, single letters (a/o/e…) last; same length falls back to frequency, then alphabetical — never re-sorted by how many digits are typed. Scroll restore is now keyed on the lock CONTENT: same locks restore the scroll position verbatim (including 0 at the top), and auto-scroll to the current syllable happens only when the user actually changes the lock. Left-column taps are validated against the current digits; stale items do nothing, and picking a syllable mid-sentence only affects the current segment while the following pinyin and candidates stay intact (regression tests assert: no 全部 item, length-descending order, single letters last, long-sentence tail unchanged)
+- Note: debug test build, not yet verified on a real device (new stroke layout, tap-segment editing, spelling mode, and long-sentence tails all await on-device retesting)
 
 ### [0.1.2.4] — 2027-01-02
 

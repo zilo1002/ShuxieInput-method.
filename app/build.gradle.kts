@@ -28,8 +28,8 @@ android {
         applicationId = "com.zilo1002.shuxie"
         minSdk = 35
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.1.2.4"
+        versionCode = 17
+        versionName = "0.1.2.5"
     }
 
     sourceSets {

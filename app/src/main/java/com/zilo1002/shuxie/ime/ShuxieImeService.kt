@@ -54,6 +54,7 @@ import com.zilo1002.shuxie.data.Settings
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Candidate
 import com.zilo1002.shuxie.engine.ComposingEdit
+import com.zilo1002.shuxie.engine.ForeignSpell
 import com.zilo1002.shuxie.engine.ComposingCommit
 import com.zilo1002.shuxie.engine.Hangul
 import com.zilo1002.shuxie.engine.Kana
@@ -148,8 +149,9 @@ class ShuxieImeService : InputMethodService() {
     // 组字时需要局部刷新的键（左列音节筛选、1/分词键、全键分词键），
     // 避免每按一键重建整个键盘（卡顿来源）
     private var nineLeftColumn: LinearLayout? = null
-    // 左列滚动记忆：同一锁定状态内打字重建不跳滚动位置（实机反馈乱跳）
-    private var nineLeftLockCount: Int = -1
+    // 左列滚动记忆：同一锁定状态内打字重建不跳滚动位置（实机反馈乱跳）；
+    // 按锁定内容（不只数量）判定——数量相同但内容变的瞬间是用户操作过
+    private var nineLeftLockKey: String = ""
     // 当前手写板的引用：选字/切走/切回/空格回车后统一清笔迹
     private var handwritingPad: HandwritingPad? = null
     private var handwritingStripRow: LinearLayout? = null
@@ -718,7 +720,8 @@ class ShuxieImeService : InputMethodService() {
                 settings.keyboardMode == KeyboardMode.NINE && eng != null
             ) {
                 eng.t9DisplayParts(
-                    composing, lockedSyllables, candidates, nineSeparators
+                    composing, lockedSyllables, candidates, nineSeparators,
+                    editSegment?.start ?: -1, editSegment?.end ?: -1
                 )
             } else {
                 emptyList()
@@ -726,6 +729,23 @@ class ShuxieImeService : InputMethodService() {
             val syllables = when {
                 nineParts.isNotEmpty() -> nineParts.map { it.text }
                 settings.lang != Lang.ZH || eng == null -> listOf(composingText)
+                settings.keyboardMode == KeyboardMode.FULL && editSegment != null -> {
+                    // 点段修改中钉住边界：前段/后段各自独立切分，被编辑段独占一段，
+                    // 不随整串重切移位；字面隔断先剔掉再切，区间映射时跳过隔断字符。
+                    val seg = editSegment!!
+                    val es = seg.start.coerceIn(0, composing.length)
+                    val ee = seg.end.coerceIn(es, composing.length)
+                    fun pieces(s: String): List<String> {
+                        val clean = s.replace("'", "")
+                        if (clean.isEmpty()) return emptyList()
+                        val part = eng?.segment(clean)
+                        return if (part == null) listOf(clean)
+                        else part.syllables + listOf(part.partial).filter { it.isNotEmpty() }
+                    }
+                    pieces(composing.substring(0, es)) +
+                        (if (ee > es) listOf(composing.substring(es, ee).replace("'", "")) else emptyList()) +
+                        pieces(composing.substring(ee))
+                }
                 composing.contains('\'') -> composing.split('\'')
                 else -> composingText.split('\'')
             }
@@ -751,7 +771,7 @@ class ShuxieImeService : InputMethodService() {
                 val seg = segments.getOrNull(index)
                 val lockedPart = nineParts.getOrNull(index)?.locked == true
                 val selected = seg != null && editSegment?.start == seg.start &&
-                    editSegment?.end == seg.end && segments.size > 1
+                    editSegment?.end == seg.end
                 val chip = TextView(this).apply {
                     text = syl
                     textSize = fitTextSp(Design.TEXT_PINYIN * settings.fontScale, Design.BAR_PINYIN_ROW_DP)
@@ -776,16 +796,26 @@ class ShuxieImeService : InputMethodService() {
                         },
                         dp(Design.RADIUS_PILL).toFloat()
                     )
-                    isClickable = seg != null && segments.size > 1 &&
+                    isClickable = seg != null && settings.lang == Lang.ZH &&
                         (settings.keyboardMode == KeyboardMode.FULL ||
                             settings.keyboardMode == KeyboardMode.NINE)
                     contentDescription = "拼音段 $syl，点选改拼音"
-                    if (seg != null && segments.size > 1) {
+                    val segLocked = seg
+                    if (isClickable && segLocked != null) {
                         setOnClickListener {
                             feedback()
-                            editSegment = seg
-                            editFresh = true
+                            // 九键点中锁定段：先解除与该段重叠的锁定（该段之前的保留），
+                            // 否则锁定音节与正在改的数字对不上、尾巴错位。
+                            if (settings.keyboardMode == KeyboardMode.NINE) {
+                                lockedSyllables = T9Filter.pruneForEdit(
+                                    lockedSyllables, segLocked.start
+                                )
+                            }
+                            editSegment = segLocked
+                            // 只有一段时首字不替换（同正常续打）；多段时点选即替换该段
+                            editFresh = segments.size > 1
                             rebuildCandidates()
+                            refreshComposingKeys()
                         }
                     }
                 }
@@ -887,7 +917,8 @@ class ShuxieImeService : InputMethodService() {
                         .joinToString("'")
                 } else {
                     eng.t9DisplayPinyin(
-                        composing, lockedSyllables, candidates, nineSeparators
+                        composing, lockedSyllables, candidates, nineSeparators,
+                        editSegment?.start ?: -1, editSegment?.end ?: -1
                     )
                 }
             } else if (composing.contains('\'')) {
@@ -915,7 +946,9 @@ class ShuxieImeService : InputMethodService() {
         if (numericMode) return emptyList()
         // NO_SUGGESTIONS/敏感框只停英文类联想与学习；中文候选是组字转换本身，
         // 不能停，否则九键/全键只剩拼音或数字组字、没有汉字可选。
-        if (noSuggestions && (settings.lang == Lang.EN || settings.lang == Lang.DE)) {
+        if ((noSuggestions || ForeignSpell.directCommit(settings.enSpellMode)) &&
+            (settings.lang == Lang.EN || settings.lang == Lang.DE)
+        ) {
             return emptyList()
         }
         return when (settings.lang) {
@@ -1182,12 +1215,18 @@ class ShuxieImeService : InputMethodService() {
                 updateComposing()
             }
             composing.isNotEmpty() && editSegment != null -> {
+                val segBefore = editSegment!!
                 val (next, newSeg) =
-                    ComposingEdit.backspaceInSegment(composing, editSegment!!)
+                    ComposingEdit.backspaceInSegment(composing, segBefore)
                 composing = next
                 editSegment = if (newSeg.end > newSeg.start) newSeg else null
                 editFresh = false
-                lockedSyllables = T9Filter.pruneLocks(composing, lockedSyllables)
+                // 段内退格只动该段：之前锁定的保留，段内及其后作废，
+                // 隔断按删一位平移；不许留与新数字对不上的锁定让尾巴错位。
+                lockedSyllables = T9Filter.pruneForEdit(lockedSyllables, segBefore.start)
+                nineSeparators = SeparatorInput.adjustForReplacement(
+                    nineSeparators, segBefore.start, segBefore.end, -1
+                )
                 nineSeparators = SeparatorInput.pruneNine(nineSeparators, composing.length)
                 updateComposing()
             }
@@ -1249,15 +1288,27 @@ class ShuxieImeService : InputMethodService() {
                     // 点选了拼音段时，打字替换该段。
                     val seg = editSegment
                     if (seg != null) {
-                        val replacement =
-                            if (editFresh) ch.toString() else seg.text + ch
+                        // 追加按 composing 里该段当前数字拼，不用段的显示文本
+                        // （九键段文本是拼音，拼进去会把数字串冲成字母、候选全灭）；
+                        // 锁定只解除与该段重叠的、之前的保留；隔断按长度差平移，
+                        // 该段之后的数字与拼音切分原样不动。
+                        val replacement = if (editFresh) {
+                            ch.toString()
+                        } else {
+                            composing.substring(seg.start, seg.end) + ch
+                        }
                         val (next, newSeg) =
                             ComposingEdit.replace(composing, seg, replacement)
                         composing = next
                         editSegment = newSeg
                         editFresh = false
-                        lockedSyllables = emptyList()
-                        nineSeparators = emptySet()
+                        lockedSyllables = T9Filter.pruneForEdit(
+                            lockedSyllables, seg.start
+                        )
+                        nineSeparators = SeparatorInput.adjustForReplacement(
+                            nineSeparators, seg.start, seg.end,
+                            replacement.length - (seg.end - seg.start)
+                        )
                     } else {
                         composing = T9Input.onDigit(composing, ch).composing
                     }
@@ -1311,7 +1362,15 @@ class ShuxieImeService : InputMethodService() {
             }
             else -> { // EN / DE
                 val c = if (shiftOn || capsLock) ch.uppercaseChar() else ch
-                if (ch.isLetter() || ch in "äöüß") {
+                if (ForeignSpell.directCommit(settings.enSpellMode) &&
+                    (ch.isLetter() || ch in "äöüß")
+                ) {
+                    // 拼写模式关：字母直接上屏，不组字、不出拼写候选
+                    commitText(c.toString())
+                    val shiftChanged = shiftOn && !capsLock
+                    if (!capsLock) shiftOn = false
+                    if (shiftChanged) rebuildKeyboard()
+                } else if (ch.isLetter() || ch in "äöüß") {
                     composing += c
                     val shiftChanged = shiftOn && !capsLock
                     if (!capsLock) shiftOn = false
@@ -1725,11 +1784,46 @@ class ShuxieImeService : InputMethodService() {
                     }
                 }
             }
-            for (ch in rowStr) {
+            val foreign = settings.lang == Lang.EN || settings.lang == Lang.DE
+            // 外文第三行要塞「拼写」键，字母各缩到 6/7 宽，整行仍 10 权不跳高
+            val letterWeight = if (rowIndex == 2 && foreign) 6f / 7f else 1f
+            rowStr.forEachIndexed { letterIndex, ch ->
                 keys += Key(
-                    keyLabel(ch), longPress = longPressFor(ch),
+                    keyLabel(ch), weight = letterWeight,
+                    longPress = longPressFor(ch),
                     bubble = ch.uppercase()
                 ) { onChar(ch)}
+                // 外文键盘：第三行首字母之后、正对底行逗号键上方的「拼写」键。
+                // 长按切换拼写模式（开：出拼写候选；关：字母直接上屏），
+                // 键面上方小字标当前开/关；点按只提示，不误触切换。
+                if (rowIndex == 2 && foreign && letterIndex == 0) {
+                    keys += Key(
+                        "拼写", sub = if (settings.enSpellMode) "开" else "关",
+                        weight = 1f, func = true,
+                        desc = "拼写模式，长按切换，当前" +
+                            (if (settings.enSpellMode) "开" else "关"),
+                        longAction = {
+                            feedback()
+                            if (composing.isNotEmpty()) commitComposingRaw()
+                            settings.enSpellMode = !settings.enSpellMode
+                            store.saveSettings(settings)
+                            Toast.makeText(
+                                this@ShuxieImeService,
+                                if (settings.enSpellMode) "拼写模式已开" else "拼写模式已关",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            rebuildKeyboard()
+                        }
+                    ) {
+                        feedback()
+                        Toast.makeText(
+                            this@ShuxieImeService,
+                            "长按切换拼写模式（当前" +
+                                (if (settings.enSpellMode) "开" else "关") + "）",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             }
             if (rowIndex == 2) {
                 keys += Key("⌫", weight = 1.5f, func = true) { onDelete()}
@@ -1776,30 +1870,103 @@ class ShuxieImeService : InputMethodService() {
         updateComposing()
     }
 
-    /** 笔画键盘：横竖撇捺折五键按笔顺输入，候选按笔画序模糊排序出字。 */
+    /**
+     * 笔画键盘（按深色参考图重做，与九键同骨架同高度）：
+     * 左列高键 ，。？！ | 1一 4丶 7分词 123 | 2丨 5折 8: 空格 | 3丿 6通配 9; 中/英 | 删除/重输/回车(占两行)。
+     * 键角小数字 + 主字居中大字；通配是真通配（任意一笔），分词是真隔断
+     * （插入 '，两段笔画分别查字再拼成组合词）；5 键用折笔形的字形不用注音符号字形。
+     * 颜色走皮肤 token，不写死深色。
+     */
     private fun buildStrokeKeys(area: LinearLayout) {
-        addRow(area, listOf(
-            Key("一", weight = 2f, sub = "1 横", desc = "横", bubble = "横") { onStrokeDigit('1') },
-            Key("丨", weight = 2f, sub = "2 竖", desc = "竖", bubble = "竖") { onStrokeDigit('2') },
-            Key("丿", weight = 2f, sub = "3 撇", desc = "撇", bubble = "撇") { onStrokeDigit('3') },
-            Key("丶", weight = 2f, sub = "4 捺", desc = "捺", bubble = "捺") { onStrokeDigit('4') },
-            Key("折", weight = 2f, sub = "5 折", desc = "折", bubble = "折") { onStrokeDigit('5') },
-            Key("通配", weight = 2f, sub = "0 任意一笔", desc = "通配，任意一笔", bubble = "通配") { onStrokeDigit('0') }
-        ), rows = 2)
-        addRow(area, listOf(
-            Key("符", weight = 1.5f, func = true) {
-                feedback(); symbolsPage = true; rebuildKeyboard()
-            },
-            Key("清空", weight = 2f, func = true) {
-                feedback()
-                composing = ""
-                candidates = emptyList()
+        val columns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun column(weight: Float): LinearLayout {
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            columns.addView(col, LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, weight
+            ))
+            return col
+        }
+        fun columnKey(col: LinearLayout, key: Key, rows: Int = 1): View {
+            val view = keyView(key, rows)
+            view.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(rows)
+            ).apply { setMargins(dp(2.5f), dp(2.5f), dp(2.5f), dp(2.5f)) }
+            col.addView(view)
+            return view
+        }
+        fun strokeKey(label: String, sub: String, desc: String, action: () -> Unit) =
+            Key(label, sub = sub, desc = desc, bubble = label) { action() }
+
+        // 左列：标点高键（跨 3 行）+ 符
+        val leftCol = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[0])
+        val leftInner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        leftInner.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, keyHeight(3) + dp(KeyboardGeometry.GAP_DP)
+        ).apply { setMargins(dp(2.5f), 0, dp(2.5f), 0) }
+        leftCol.addView(leftInner)
+        listOf("，", "。", "？", "！").forEach { punct ->
+            leftInner.addView(
+                keyView(Key(punct, func = true, desc = "标点 $punct") {
+                    onPunctuation(punct)
+                }),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+                ).apply { setMargins(0, dp(2.5f), 0, dp(2.5f)) }
+            )
+        }
+        columnKey(leftCol, Key("符", func = true, desc = "符号，点按打开符号键盘，长按打开数字键盘",
+            longAction = { numericPage = true; rebuildKeyboard() }) {
+            feedback(); symbolsPage = true; rebuildKeyboard()
+        })
+
+        // 1/4/7/123 列
+        val col1 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[1])
+        columnKey(col1, strokeKey("一", "1", "1 横") { onStrokeDigit('1') })
+        columnKey(col1, strokeKey("丶", "4", "4 捺") { onStrokeDigit('4') })
+        columnKey(col1, Key("分词", sub = "7", func = true, desc = "7 分词，插入隔断") {
+            feedback()
+            if (composing.isNotEmpty() && !composing.endsWith('\'')) {
+                composing += '\''
                 updateComposing()
-            },
-            Key("⌫", weight = 2f, func = true) { onDelete() },
-            Key("空格", weight = 3.5f) { onSpace() },
-            Key("↵", weight = 1.5f, func = true) { onEnter() }
-        ))
+            }
+        })
+        columnKey(col1, Key("123", func = true, desc = "数字键盘") {
+            feedback(); numericPage = true; rebuildKeyboard()
+        })
+
+        // 2/5/8/空格 列（5 键用折笔形字形「乙」，不用注音符号字形）
+        val col2 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[2])
+        columnKey(col2, strokeKey("丨", "2", "2 竖") { onStrokeDigit('2') })
+        columnKey(col2, strokeKey("乙", "5", "5 折") { onStrokeDigit('5') })
+        columnKey(col2, strokeKey(":", "8", "8 冒号") { onPunctuation(":") })
+        columnKey(col2, Key(
+            "空格", sub = "0·语音", desc = "空格，点按选词，长按语音输入，滑动移光标",
+            longAction = { startVoice() }
+        ) { onSpace() })
+
+        // 3/6/9/中英 列（6 位是通配，输 0）
+        val col3 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[3])
+        columnKey(col3, strokeKey("丿", "3", "3 撇") { onStrokeDigit('3') })
+        columnKey(col3, strokeKey("通配", "6", "6 通配，任意一笔") { onStrokeDigit('0') })
+        columnKey(col3, strokeKey(";", "9", "9 分号") { onPunctuation(";") })
+        columnKey(col3, Key(
+            LangSwitch.toggleLabel(settings.lang, settings.lastForeignLang),
+            func = true, desc = "语言切换：点按在中文与上次外语间互切，长按选择语言和键盘",
+            longAction = { panel = Panel.LANG; rebuildKeyboard() }
+        ) { toggleLang() })
+
+        // 右功能列：删除 / 重输 / 回车（占 2 行）
+        val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
+        columnKey(col4, Key("⌫", func = true, desc = "删除") { onDelete() })
+        columnKey(col4, Key("重输", func = true, desc = "重输，清空当前笔画") {
+            feedback()
+            composing = ""
+            candidates = emptyList()
+            updateComposing()
+        })
+        columnKey(col4, Key("↵", func = true, desc = "回车") { onEnter() }, rows = 2)
+
+        area.addView(columns, matchWrap())
     }
 
     /**
@@ -2033,7 +2200,7 @@ class ShuxieImeService : InputMethodService() {
     /**
     * 九键左列：无组字时是标点竖排（， 。 ？ ！）；
     * 组字时变成音节筛选列——点选音节锁定该段，候选只保留以它开头的词，
-    * 当前音节高亮（强调色底 + 白字）；已锁定时首项是「全部」可解除锁定。
+    * 当前音节高亮（强调色底 + 白字）；列里没有「全部」项，解除锁定点已锁的最后一个音节再点一次。
     */
     private fun rebuildNineLeftColumn(container: LinearLayout) {
         // 打字途中每键都重建左列：先记住滚动位置，同锁定状态不跳回去
@@ -2081,7 +2248,7 @@ class ShuxieImeService : InputMethodService() {
         }
         val eng = engine
         if (composing.isEmpty() || eng == null) {
-            nineLeftLockCount = -1
+            nineLeftLockKey = ""
             // 无组字：标点竖排四等分，行为不变
             listOf("，", "。", "？", "！").forEach { punct ->
                 container.addView(
@@ -2102,7 +2269,7 @@ class ShuxieImeService : InputMethodService() {
         ?.let { eng.segment(it).syllables } ?: emptyList()
         val current = topSyllables.getOrNull(lockedSyllables.size)
         ?: lockedSyllables.lastOrNull()
-        val totalItems = options.size + if (lockedSyllables.isNotEmpty()) 1 else 0
+        val totalItems = options.size
         val fillColumn = totalItems in 1..4
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -2123,23 +2290,25 @@ class ShuxieImeService : InputMethodService() {
         }
         var selectedIndex = -1
         var index = 0
-        if (lockedSyllables.isNotEmpty()) {
-            inner.addView(
-                item("全部", false, "全部音节，解除锁定") {
-                    feedback()
-                    lockedSyllables = emptyList()
-                    updateComposing()
-                },
-                itemParams()
-            )
-            index++
-        }
+        // 拼音列没有「全部」项（已删）：开头显示的本来就是全部匹配，
+        // 不留假切换；解除锁定点已锁的最后一个音节再点一次（toggleLock
+        // 删最后一个），逐个点掉，或退格进锁定段由 pruneForEdit 解除。
         for (syl in options) {
             val selected = syl == current || syl == lockedSyllables.lastOrNull()
             if (selected && selectedIndex < 0) selectedIndex = index
             inner.addView(
                 item(syl, selected, "音节 $syl，点选锁定") {
                     feedback()
+                    // 点左列选音节是改当前段的另一条路径：先退出点段修改；
+                    // 只接受与当前数字对得上的音节（刚解锁的最后一个除外，
+                    // 那是点它取消锁定）——对不上是旧左列残留，不许错位锁定。
+                    editSegment = null
+                    editFresh = false
+                    if (lockedSyllables.lastOrNull() != syl &&
+                        !T9Filter.canLock(composing, lockedSyllables, syl)
+                    ) {
+                        return@item
+                    }
                     lockedSyllables = T9Filter.toggleLock(lockedSyllables, syl)
                     updateComposing()
                 },
@@ -2152,20 +2321,23 @@ class ShuxieImeService : InputMethodService() {
             container.addView(inner, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
-            nineLeftLockCount = lockedSyllables.size
+            nineLeftLockKey = lockedSyllables.joinToString("'")
         } else {
             scroll.addView(inner)
             container.addView(scroll, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
-            // 同一锁定状态内续打：恢复原滚动位置不跳；锁定变化（点选/解除）
-            // 或首次出现时，才按当前音节滚到可见处。
-            if (nineLeftLockCount == lockedSyllables.size && prevScrollY > 0) {
+            // 同一锁定内容内续打（停在顶部 prevScrollY=0 也算）：原样恢复滚动，
+            // 绝不按变化中的当前音节自动滚——旧逻辑位置为 0 时会跳去滚到选中项，
+            // 打字中途左列看起来乱跳；只有锁定内容变化（点选/解除/首次出现）
+            // 才把当前音节滚到可见处。
+            val lockKey = lockedSyllables.joinToString("'")
+            if (nineLeftLockKey == lockKey) {
                 scroll.post { scroll.scrollTo(0, prevScrollY) }
             } else if (selectedIndex > 3) {
                 scroll.post { scroll.scrollTo(0, (selectedIndex - 3) * itemHeight) }
             }
-            nineLeftLockCount = lockedSyllables.size
+            nineLeftLockKey = lockKey
         }
     }
 
