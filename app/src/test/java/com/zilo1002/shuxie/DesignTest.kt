@@ -162,12 +162,13 @@ class DesignTest {
         assertEquals(4f, Symbols.BOTTOM_WEIGHTS.sum(), 0.001f)
         // 面板符号同样无重复
         assertEquals(Symbols.PANEL_ALL.size, Symbols.PANEL_ALL.toSet().size)
-        // 六分类页签，每类严格 40 个（4x4 分页 16/16/8）、类内无重复
+        // 原六类原样保留：每类严格 40 个（4x4 分页 16/16/8）、类内无重复；
+        // 0.1.3.2 新增小众分类只要求非空、类内无重复、单字形（无代理项字符）
         assertEquals(
             listOf("常用", "中文", "英文", "数学", "货币", "特殊"),
-            Symbols.CATEGORIES.map { it.name }
+            Symbols.CATEGORIES.take(6).map { it.name }
         )
-        for (cat in Symbols.CATEGORIES) {
+        for (cat in Symbols.CATEGORIES.take(6)) {
             assertEquals("${cat.name} 应40个", 40, cat.symbols.length)
             assertEquals("${cat.name} 类内重复", 40, cat.symbols.toSet().size)
             val pages = Symbols.pages(cat)
@@ -175,6 +176,11 @@ class DesignTest {
             for (page in pages) {
                 assertTrue(page.chunked(Symbols.COLUMNS).size <= Symbols.ROWS_PER_PAGE)
             }
+        }
+        for (cat in Symbols.CATEGORIES.drop(6)) {
+            assertTrue("${cat.name} 新分类不应为空", cat.symbols.isNotEmpty())
+            assertEquals("${cat.name} 类内重复", cat.symbols.length, cat.symbols.toSet().size)
+            assertTrue("${cat.name} 不应含代理项字符", cat.symbols.none { it.isSurrogate() })
         }
         // 长按变体存在且非空
         assertTrue(Symbols.LONG_PRESS.isNotEmpty())

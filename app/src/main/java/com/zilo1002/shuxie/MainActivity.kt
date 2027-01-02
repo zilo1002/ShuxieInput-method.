@@ -25,6 +25,7 @@ import com.zilo1002.shuxie.data.Phrase
 import com.zilo1002.shuxie.data.Store
 import com.zilo1002.shuxie.engine.Lexicon
 import com.zilo1002.shuxie.ime.BundledFont
+import com.zilo1002.shuxie.ime.AppTabs
 import com.zilo1002.shuxie.ime.Design
 import com.zilo1002.shuxie.ime.LoopSegmentView
 import com.zilo1002.shuxie.ime.Skin
@@ -51,6 +52,7 @@ class MainActivity : Activity() {
     private var currentTab = 0
     private var tabPages: List<LinearLayout> = emptyList()
     private var tabButtons: List<TextView> = emptyList()
+    private var tabContainers: List<LinearLayout> = emptyList()
     private var tabScroll: ScrollView? = null
 
     // 皮肤背景预览播放器（须随界面重建释放，避免旧预览继续播）
@@ -1213,28 +1215,101 @@ class MainActivity : Activity() {
         ))
         outer.addView(View(this).apply { setBackgroundColor(hairline) },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1f)))
-        val tabs = listOf("概览", "键盘与皮肤", "输入设置", "词库", "备份恢复", "关于")
+        // 底部抽屉书签键位（按参考视频）：六张彩色书签插进托盘，
+        // 平时只露出图标段、标签被托盘前板盖住，选中页上浮露出标签。
+        // 六页入口与跳转不变（全名在 contentDescription 里），短标签只为并排不挤断。
+        val tabContainer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(AppTabs.CONTAINER_HEIGHT_DP)
+            )
+        }
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(card)
-            setPadding(dp(2f), dp(4f), dp(2f), dp(8f))
+            gravity = android.view.Gravity.BOTTOM
+            setPadding(dp(10f), 0, dp(10f), 0)
         }
-        tabButtons = tabs.mapIndexed { idx, label ->
-            TextView(this).apply {
-                text = label
-                textSize = 13f
+        tabContainer.addView(tabBar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        val tabLabelViews = mutableListOf<TextView>()
+        val tabViews = mutableListOf<LinearLayout>()
+        AppTabs.LABELS.forEachIndexed { idx, label ->
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(5f), 0, 0)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    val r = dp(10f).toFloat()
+                    cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                    setColor(AppTabs.COLORS[idx])
+                }
+                isClickable = true
+                contentDescription = "切换到$label"
+                setOnClickListener { currentTab = idx; showTab() }
+            }
+            tab.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(2f).toFloat()
+                    setColor(0x6638322A)
+                }
+            }, LinearLayout.LayoutParams(dp(16f), dp(2.5f)).apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(3f)
+            })
+            tab.addView(TextView(this).apply {
+                text = AppTabs.ICONS[idx]
+                textSize = 18f
                 applyFont(medium = idx == currentTab)
+                setTextColor(0xFF38322A.toInt())
+                gravity = android.view.Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            val labelView = TextView(this).apply {
+                text = AppTabs.DISPLAY_LABELS[idx]
+                textSize = 10.5f
+                applyFont(medium = idx == currentTab)
+                setTextColor(0xFF38322A.toInt())
                 gravity = android.view.Gravity.CENTER
                 includeFontPadding = false
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                isClickable = true
-                contentDescription = "切换到$label"
-                setOnClickListener { currentTab = idx; showTab() }
-                layoutParams = LinearLayout.LayoutParams(0, dp(48f), 1f)
-            }.also { tabBar.addView(it) }
+            }
+            tab.addView(labelView, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            tabLabelViews += labelView
+            tabViews += tab
+            tabBar.addView(tab, LinearLayout.LayoutParams(
+                0, dp(AppTabs.TAB_HEIGHT_DP), 1f
+            ).apply { setMargins(dp(1.5f), 0, dp(1.5f), 0) })
         }
-        outer.addView(tabBar)
+        tabButtons = tabLabelViews
+        tabContainers = tabViews
+        // 托盘前板盖住书签下半段（未选中标签藏在板后），板面小横杠是拉手
+        val tray = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12f).toFloat()
+                setColor(card)
+                setStroke(dp(1f), hairline)
+            }
+        }
+        tray.addView(View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(2f).toFloat()
+                setColor(muted)
+            }
+        }, FrameLayout.LayoutParams(dp(28f), dp(3f), android.view.Gravity.CENTER))
+        tabContainer.addView(tray, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(AppTabs.TRAY_HEIGHT_DP),
+            android.view.Gravity.BOTTOM
+        ).apply {
+            leftMargin = dp(6f); rightMargin = dp(6f); bottomMargin = dp(AppTabs.TRAY_BOTTOM_MARGIN_DP)
+        })
+        outer.addView(tabContainer)
         showTab()
         setContentView(outer)
     }
@@ -1245,8 +1320,12 @@ class MainActivity : Activity() {
         }
         tabButtons.forEachIndexed { i, btn ->
             val selected = i == currentTab
-            btn.setTextColor(if (selected) accent else muted)
+            // 书签标签固定深墨色（粉彩底上可读），选中靠上浮+粗体区分
+            btn.setTextColor(0xFF38322A.toInt())
             btn.typeface = BundledFont.get(this, selected)
+        }
+        tabContainers.forEachIndexed { i, tab ->
+            tab.translationY = -dp(AppTabs.raiseDp(AppTabs.isSelected(i, currentTab))).toFloat()
         }
         tabScroll?.scrollTo(0, 0)
     }

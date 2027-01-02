@@ -185,6 +185,8 @@ class ShuxieImeService : InputMethodService() {
     private var audioManagerCached: AudioManager? = null
     private var vibrateEffectCached: VibrationEffect? = null
     private val candidatePool = ArrayList<TextView>()
+    /** 候选栏展开图标视图：展开/收起就地翻转它，不再全量重建候选栏 */
+    private var expandIconView: ImageView? = null
     private var bubbleContent: TextView? = null
 
     // 组字时需要局部刷新的键（左列音节筛选、1/分词键、全键分词键），
@@ -894,9 +896,21 @@ class ShuxieImeService : InputMethodService() {
         // 快捷翻译是细条模式不是面板：开关其它面板不退出该模式，源文/译文不丢
         panel = if (panel == p) Panel.NONE else p
         rebuildKeyboard()
-        // 面板切换后顶部栏状态（候选栏/工具栏/展开收起）必须同步刷新，
-        // 否则点 ∨ 打开展开面板后顶部还停留在旧状态，看起来像没反应。
+        // 候选展开面板：组字时 NONE 与 CANDIDATES 顶部栏显隐口径相同，
+        // 同一帧再全量重建候选栏是展开卡顿主因——只就地翻转已存的展开图标，
+        // 图标已随栏销毁的边角情况才走全量重建兜底（状态必须同步，否则像没反应）。
+        if (p == Panel.CANDIDATES && refreshExpandIconOnly()) return
         rebuildCandidates()
+    }
+
+    /** 只翻转候选栏展开图标（图标视图还在栏上时）；返回是否成功就地更新。 */
+    private fun refreshExpandIconOnly(): Boolean {
+        val iv = expandIconView ?: return false
+        if (iv.parent == null) return false
+        val expandedNow = panel == Panel.CANDIDATES
+        iv.setImageResource(if (expandedNow) R.drawable.ic_collapse else R.drawable.ic_expand)
+        iv.contentDescription = if (expandedNow) "收起候选" else "展开全部候选"
+        return true
     }
 
     /** 右上角关闭/收起键盘（正常输入法惯例位置），小图标不占候选空间。 */
@@ -1122,6 +1136,7 @@ class ShuxieImeService : InputMethodService() {
         container.visibility = if (bar.showCandidateBar) View.VISIBLE else View.GONE
         toolbarRow?.visibility = if (bar.showToolbar) View.VISIBLE else View.GONE
         container.removeAllViews()
+        expandIconView = null
         container.setBackgroundColor(barBgColor())
         composingLabel?.visibility = View.GONE
 
@@ -1339,12 +1354,14 @@ class ShuxieImeService : InputMethodService() {
             0, ViewGroup.LayoutParams.MATCH_PARENT, 1f
         ))
         val expanded = panel == Panel.CANDIDATES
+        val expandBtn = iconButton(
+            if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand,
+            if (expanded) "收起候选" else "展开全部候选",
+            Design.textSecondary(skin())
+        ) { feedback(); togglePanel(Panel.CANDIDATES) }
+        expandIconView = expandBtn
         candidateRowInner.addView(
-            iconButton(
-                if (expanded) R.drawable.ic_collapse else R.drawable.ic_expand,
-                if (expanded) "收起候选" else "展开全部候选",
-                Design.textSecondary(skin())
-            ) { feedback(); togglePanel(Panel.CANDIDATES) },
+            expandBtn,
             LinearLayout.LayoutParams(
                 dp(Design.BAR_ICON_BUTTON_DP), ViewGroup.LayoutParams.MATCH_PARENT
             )
@@ -1756,6 +1773,28 @@ class ShuxieImeService : InputMethodService() {
         }
     }
 
+    /**
+     * 长按删除键：一次清空当前组字（全部音节/锁定段/分隔/双拼原码/韩文状态），
+     * 回到无组字状态；只清组字，绝不删已上屏的宿主正文。无组字时只给反馈，
+     * 不假装清除、也不动正文。短按/连按退格仍走 onDelete 原行为。
+     */
+    private fun onDeleteLongPressClear() {
+        feedback()
+        if (!DeleteLogic.hasComposing(
+                composing.length, shuangpinRaw.length,
+                lockedSyllables.size, nineSeparators.size, hangulState.isEmpty
+            )) return
+        composing = ""
+        shuangpinRaw = ""
+        lockedSyllables = emptyList()
+        nineSeparators = emptySet()
+        editSegment = null
+        editFresh = false
+        hangulState = Hangul.State()
+        candidates = emptyList()
+        updateComposing()
+    }
+
     private fun onShuangpinChar(ch: Char) {
         val c = ch.lowercaseChar()
         if (c in 'a'..'z') {
@@ -2110,8 +2149,10 @@ class ShuxieImeService : InputMethodService() {
                 }
             }
             if (key.label == "⌫") {
+                // 长按删除键一次清空当前组字（各布局删除键的 longAction 口径一致；
+                // 手写键盘长按先清笔迹），不再走逐字退格的重复删除。
                 setOnLongClickListener {
-                    startDeleteRepeat()
+                    (key.longAction ?: { onDeleteLongPressClear() })()
                     true
                 }
             }
@@ -2125,25 +2166,46 @@ class ShuxieImeService : InputMethodService() {
             var slideActive = false
             var slideTimeout: Runnable? = null
             val slideSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+            // 简单键（无长按/滑选/连打/空格移位）在按下即触发，见 TouchLogic
+            val fireDownNow = TouchLogic.fireOnDown(
+                hasLongAction = key.longAction != null,
+                hasLongPress = key.longPress.isNotEmpty(),
+                hasSlidePick = key.slideOptions.isNotEmpty() && key.onSlidePick != null,
+                isDeleteRepeat = key.label == "⌫",
+                isSpaceMove = isSpace
+            )
+            var firedDown = false
+            var bubbleToken = 0
             setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
                         startX = event.x; moved = 0
-                        if (key.bubble.isNotEmpty()) showKeyBubble(view, key.bubble)
-                        val pick = key.onSlidePick
-                        if (key.slideOptions.isNotEmpty() && pick != null) {
-                            slideDownX = event.x; slideDownY = event.y; slideActive = false
-                            val r = Runnable {
-                                slideActive = true
-                                dismissKeyBubble()
-                                showSlideOptions(key.slideOptions, pick)
-                            }
-                            slideTimeout = r
-                            handler.postDelayed(
-                                r, ViewConfiguration.getLongPressTimeout().toLong()
-                            )
+                        // 气泡下一消息再弹（token 守卫防抬手后迟到），不等在按下当帧
+                        val tok = ++bubbleToken
+                        if (key.bubble.isNotEmpty()) {
+                            handler.post { if (bubbleToken == tok) showKeyBubble(view, key.bubble) }
                         }
-                        false
+                        if (fireDownNow) {
+                            firedDown = true
+                            view.isPressed = true
+                            key.action()
+                            true
+                        } else {
+                            val pick = key.onSlidePick
+                            if (key.slideOptions.isNotEmpty() && pick != null) {
+                                slideDownX = event.x; slideDownY = event.y; slideActive = false
+                                val r = Runnable {
+                                    slideActive = true
+                                    dismissKeyBubble()
+                                    showSlideOptions(key.slideOptions, pick)
+                                }
+                                slideTimeout = r
+                                handler.postDelayed(
+                                    r, ViewConfiguration.getLongPressTimeout().toLong()
+                                )
+                            }
+                            false
+                        }
                     }
                     MotionEvent.ACTION_MOVE -> {
                         when {
@@ -2183,9 +2245,14 @@ class ShuxieImeService : InputMethodService() {
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        bubbleToken++
                         dismissKeyBubble()
-                        stopDeleteRepeat()
                         when {
+                            firedDown -> {
+                                firedDown = false
+                                view.isPressed = false
+                                true
+                            }
                             slideActive -> {
                                 slideActive = false
                                 slideTimeout = null
@@ -2277,24 +2344,6 @@ class ShuxieImeService : InputMethodService() {
         } catch (_: Exception) {
         }
         // bubblePopup 保留对象下次复用（只更新文字与位置），不置空重建窗口
-    }
-
-    private var deleteRepeat: Runnable? = null
-    private fun startDeleteRepeat() {
-        stopDeleteRepeat()
-        val r = object: Runnable {
-            override fun run() {
-                onDelete()
-                handler.postDelayed(this, 60)
-            }
-        }
-        deleteRepeat = r
-        handler.postDelayed(r, 350)
-    }
-
-    private fun stopDeleteRepeat() {
-        deleteRepeat?.let { handler.removeCallbacks(it)}
-        deleteRepeat = null
     }
 
     private fun moveCursor(dir: Int) {
@@ -2480,7 +2529,10 @@ class ShuxieImeService : InputMethodService() {
                 // 长按逗号切换（见 addBottomRow），第三行字母恢复整宽正常布局。
             }
             if (rowIndex == 2) {
-                keys += Key("⌫", weight = 1.5f, func = true) { onDelete()}
+                keys += Key("⌫", weight = 1.5f, func = true,
+                    sub = DeleteLogic.LONG_PRESS_HINT,
+                    desc = "删除，长按清空当前组字",
+                    longAction = { onDeleteLongPressClear() }) { onDelete()}
             }
             if (rowIndex == 1) keys += Key("", weight = 0.5f, func = true) {}
             addRow(area, keys)
@@ -2634,7 +2686,10 @@ class ShuxieImeService : InputMethodService() {
 
         // 右功能列：删除 / 重输 / 回车（占 2 行）
         val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
-        columnKey(col4, Key("⌫", func = true, desc = "删除") { onDelete() })
+        columnKey(col4, Key("⌫", func = true,
+                sub = DeleteLogic.LONG_PRESS_HINT,
+                desc = "删除，长按清空当前组字",
+                longAction = { onDeleteLongPressClear() }) { onDelete() })
         columnKey(col4, Key("重输", func = true, desc = "重输，清空当前笔画") {
             feedback()
             composing = ""
@@ -2734,7 +2789,15 @@ class ShuxieImeService : InputMethodService() {
                 stripRow.removeAllViews()
             },
             // 有没选的笔迹时 ⌫ 先清笔迹（不误删宿主文字）；清完再退格走宿主删除
-            Key("⌫", weight = 2f, func = true) {
+            Key("⌫", weight = 2f, func = true,
+                sub = DeleteLogic.LONG_PRESS_HINT,
+                desc = "删除，长按清空",
+                longAction = {
+                    if (handwritingHasStrokes()) {
+                        feedback()
+                        clearHandwritingPad()
+                    } else onDeleteLongPressClear()
+                }) {
                 if (handwritingHasStrokes()) {
                     feedback()
                     clearHandwritingPad()
@@ -2836,7 +2899,10 @@ class ShuxieImeService : InputMethodService() {
 
         // 右功能列：删除 / 重输 / 回车（跨 2 行，高度=2行键高+间距）
         val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
-        columnKey(col4, Key("⌫", func = true, desc = "删除") { onDelete() })
+        columnKey(col4, Key("⌫", func = true,
+                sub = DeleteLogic.LONG_PRESS_HINT,
+                desc = "删除，长按清空当前组字",
+                longAction = { onDeleteLongPressClear() }) { onDelete() })
         columnKey(col4, Key("重输", func = true, desc = "重输，清空当前拼音") {
                 feedback()
                 composing = ""
@@ -3100,7 +3166,10 @@ class ShuxieImeService : InputMethodService() {
         ) { onSpace() })
         // 右功能列：删除 / . / 回车（跨 2 行，只一个回车）
         val col4 = column(KeyboardGeometry.NINE_COLUMN_WEIGHTS[4])
-        columnKey(col4, Key("⌫", func = true, desc = "删除") { onDelete() })
+        columnKey(col4, Key("⌫", func = true,
+                sub = DeleteLogic.LONG_PRESS_HINT,
+                desc = "删除，长按清空当前组字",
+                longAction = { onDeleteLongPressClear() }) { onDelete() })
         columnKey(col4, Key(".", func = true, desc = "小数点") {
                 feedback(); commitText(".")
             })
@@ -3109,10 +3178,17 @@ class ShuxieImeService : InputMethodService() {
     }
 
     private fun buildSymbolKeys(area: LinearLayout) {
-        // 符号键盘：分类页签（常用/中文/英文/数学/货币/特殊）+
+        // 符号键盘：分类页签（常用/中文/英文/数学/货币/特殊/括号/箭头/装饰/星座/棋牌/天气/单位，横滑）+
         // 四乘四网格（每页 16 个大键，类内分页）；底行返回/空格/删除/回车。
         val s = skin()
+        // 分类多于六类后页签横滑：每签至少 52dp 不缩水，页签行仍是一行高，
+        // 符号页总高不变（高度锁定口径不变）。
+        val tabsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val tabWidthPx = maxOf(
+            dp(52f),
+            resources.displayMetrics.widthPixels / Symbols.CATEGORIES.size
+        )
         Symbols.CATEGORIES.forEachIndexed { index, cat ->
             val selected = index == symbolCategory
             tabs.addView(TextView(this).apply {
@@ -3129,11 +3205,17 @@ class ShuxieImeService : InputMethodService() {
                 isClickable = true
                 contentDescription = "符号分类 ${cat.name}"
                 setOnClickListener { feedback(); symbolCategory = index; symbolPageIndex = 0; rebuildKeyboard() }
-            }, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
+            }, LinearLayout.LayoutParams(tabWidthPx, dp(36f)).apply {
                 setMargins(dp(2f), dp(2f), dp(2f), dp(2f))
             })
         }
-        area.addView(tabs, matchWrap())
+        tabsScroll.addView(tabs)
+        area.addView(tabsScroll, matchWrap())
+        // 选中签若被滚到屏外，重建后滚动归零时滚回可见
+        tabsScroll.post {
+            val idx = symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)
+            tabsScroll.scrollTo((tabWidthPx + dp(4f)) * idx, 0)
+        }
         val cat = Symbols.CATEGORIES[symbolCategory.coerceIn(0, Symbols.CATEGORIES.lastIndex)]
         // 整类 40 个符号一次铺进可滚动网格（不再分页条）：滚动区高度按
         // 「九键总高 - 页签 - 底行」算，符号页总高与九键相同、切换不跳高
@@ -3164,7 +3246,10 @@ class ShuxieImeService : InputMethodService() {
         Key("空格", sub = "长按语音", weight = Symbols.BOTTOM_WEIGHTS[1],
         desc = "空格，长按语音输入",
         longAction = { startVoice() }) { onSpace() },
-        Key("⌫", weight = Symbols.BOTTOM_WEIGHTS[2], func = true, desc = "删除") { onDelete() },
+        Key("⌫", weight = Symbols.BOTTOM_WEIGHTS[2], func = true,
+            sub = DeleteLogic.LONG_PRESS_HINT,
+            desc = "删除，长按清空当前组字",
+            longAction = { onDeleteLongPressClear() }) { onDelete() },
         Key("↵", weight = Symbols.BOTTOM_WEIGHTS[3], func = true, desc = "回车") { onEnter() }
         ))
     }
@@ -3198,7 +3283,12 @@ class ShuxieImeService : InputMethodService() {
             includeFontPadding = false
             setPadding(dp(14f), dp(6f), dp(14f), dp(4f))
             isClickable = true
-            setOnClickListener { panel = Panel.NONE; rebuildKeyboard(); rebuildCandidates()}
+            setOnClickListener {
+                val wasCandidates = panel == Panel.CANDIDATES
+                panel = Panel.NONE
+                rebuildKeyboard()
+                if (!(wasCandidates && refreshExpandIconOnly())) rebuildCandidates()
+            }
         }
         row.addView(back)
         area.addView(row, matchWrap())

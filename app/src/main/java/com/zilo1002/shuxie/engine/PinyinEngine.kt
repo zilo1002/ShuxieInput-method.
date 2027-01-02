@@ -402,6 +402,24 @@ class PinyinEngine(
                 }
             if (rest.isNotEmpty()) return ranked + rest
         }
+        // 多音节输入：首音节全部单字可达（与隔断/锁定路径同一保底）。
+        // 只靠分段候选的 take(10) 与 60 条上限，打词组时常用单字（如
+        // zhengli/zhengshang 的「整」）会被截出展开候选，表现为「有词组
+        // 没有单独的字」。这里按词频补齐首音节全部单字并去重，consumed
+        // 只消耗首音节，后面的拼音尾巴原样保留继续组字。
+        val firstSyllable = segment(input).syllables.firstOrNull()
+        if (firstSyllable != null && firstSyllable.length < input.length) {
+            val seen = ranked.map { it.word }.toSet()
+            val rest = lexicon.singleChars(firstSyllable)
+                .filter { it.word !in seen }
+                .map {
+                    Candidate(
+                        it.word, firstSyllable.length,
+                        Lexicon.score(it.freq) - 4.0, it.pinyin
+                    )
+                }
+            if (rest.isNotEmpty()) return ranked + rest
+        }
         return ranked
     }
 
@@ -787,6 +805,31 @@ class PinyinEngine(
             }
             if (rest.isNotEmpty()) return ranked + rest
         }
+        // 多音节数字串：全部前缀音节码的单字按词频补齐（与全键同一保底）。
+        // 分段单字只按码长取前 8 且受 60 条上限截断，同一数字码下词频
+        // 靠后的常用字（如 zheng 的「整」）进不了展开候选；九键首音节
+        // 显示切分有歧义，前缀码全补齐后无论显示按哪个音节切，选中单字
+        // 只消耗它对应码长，后面的数字尾巴原样保留。
+        val prefixCodes = lexicon.syllables
+            .map { Lexicon.t9Code(it) }
+            .filter { it.length in 1..digits.length && digits.startsWith(it) }
+            .distinct()
+            .sortedByDescending { it.length }
+        if (prefixCodes.isNotEmpty()) {
+            val seen = ranked.map { it.word }.toMutableSet()
+            val rest = ArrayList<Candidate>()
+            for (code in prefixCodes) {
+                for (e in lexicon.singleCharsByT9(code)) {
+                    if (seen.add(e.word)) {
+                        rest += Candidate(
+                            e.word, code.length,
+                            Lexicon.score(e.freq) - 4.0, e.pinyin
+                        )
+                    }
+                }
+            }
+            if (rest.isNotEmpty()) return ranked + rest
+        }
         return ranked
     }
 
@@ -987,9 +1030,28 @@ class PinyinEngine(
         val pinyinText = pieces
             .filter { part -> part.text.any { it in 'a'..'z' } }
             .joinToString("") { it.text }
-        return combos.mapIndexed { idx, (word, score) ->
+        val mapped = combos.mapIndexed { idx, (word, score) ->
             Candidate(word, digits.length, score - 4.0 - idx * 0.5, pinyinText)
         }
+        // 兜底路径同一保底：首段全部单字可达，consumed 只消耗首段码长，
+        // 后面的数字尾巴不被吃掉（与主路径/隔断路径口径一致）。
+        val firstPiece = pieces.firstOrNull()
+        if (firstPiece != null) {
+            val seen = mapped.map { it.word }.toMutableSet()
+            val firstSingles = if (firstPiece.text.any { it in 'a'..'z' }) {
+                lexicon.singleChars(firstPiece.text)
+            } else {
+                lexicon.singleCharsByT9(firstPiece.text)
+            }
+            val rest = firstSingles.filter { seen.add(it.word) }.map {
+                Candidate(
+                    it.word, firstPiece.digitLength,
+                    Lexicon.score(it.freq) - 4.0, it.pinyin
+                )
+            }
+            if (rest.isNotEmpty()) return mapped + rest
+        }
+        return mapped
     }
 
     /** 九键分词隔断后的候选：按隔断切段组合，整串精确词字数对上段数时优先。 */
